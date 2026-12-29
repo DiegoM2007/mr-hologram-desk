@@ -52,7 +52,8 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
-**Recenter** brings the desk in front of you. Touch controllers also work: the trigger is the pinch.
+Poke **Unlock** to arrange things: pinch the panel to move it, or the ring to move the whole desk, then poke **Lock**.
+The panel's place is remembered. **Reset layout**, or holding the Meta button, brings everything back in front of you. Touch controllers also work: the trigger is the pinch.
 
 ## Talk to Claude
 

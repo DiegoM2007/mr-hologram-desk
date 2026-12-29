@@ -265,6 +265,10 @@ const panel = new THREE.Group();
 panel.position.set(0, -0.297, 0.332);
 panel.rotation.x = -Math.PI / 4;
 desk.add(panel);
+// Where the panel belongs, relative to the desk. Dragging it while unlocked changes this.
+const PANEL_HOME = { pos: panel.position.clone(), quat: panel.quaternion.clone() }, PANEL_REACH = 0.9;
+const panelPos = panel.position.clone(), panelQuat = panel.quaternion.clone();
+let unlocked = false;
 
 function canvasPlane(w, h, draw) {
   const canvas = document.createElement('canvas');
@@ -365,6 +369,13 @@ knob.position.z = 0.003;
 knob.scale.z = 0.4;
 slider.add(track, fill, fillEnd, knob);
 
+// The bar to pinch, shown while the panel is unlocked.
+const grabBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.004, 0.12, 6, 16), basic(0xffffff));
+grabBar.rotation.z = Math.PI / 2;
+grabBar.position.set(0, -PANEL_H / 2 - 0.014, 0.002);
+grabBar.visible = false;
+panel.add(grabBar);
+
 const buttons = [];
 const LIGHT = ['#f6f6f8', '#1c1c1e'], DARK = ['#5d5e66', '#fff'], INSET = ['#34353a', '#fff'], RECORDING = ['#d70015', '#fff'];
 function drawMic(ctx, x, y, size, color) {
@@ -395,8 +406,8 @@ function addButton(label, x, y, w, h, action, isOn = null, kind = '') {
   buttons.push(button);
   return button;
 }
-const onSlider = (p) => slider.visible && Math.abs(p.y - TRACK_Y) < BTN_H / 2 && Math.abs(p.x) < TRACK_HALF + 0.015;
-const hits = (b, p) => b.mesh.visible && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
+const onSlider = (p) => slider.visible && !unlocked && Math.abs(p.y - TRACK_Y) < BTN_H / 2 && Math.abs(p.x) < TRACK_HALF + 0.015;
+const hits = (b, p) => b.mesh.visible && (!unlocked || b === lockButton || b === resetButton) && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
 
 /* ------------------------------------------------------------ model state */
 // `holder` is what the hands move; it eases toward the target transform.
@@ -431,6 +442,7 @@ function resetModel() {
   dropAll();
 }
 function describe() {
+  if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch the panel or the ring to move it']); return; }
   if (!current) return;
   const n = current.parts.length;
   const detail = `${n === 1 ? 'One part, nothing to explode' : n + ' parts'}  ·  ${models.indexOf(current) + 1} of ${models.length}`;
@@ -490,10 +502,44 @@ const mainButtons = [
   addButton('Hands scale', -INNER + 0.071, ROW_Y[2], 0.14, BTN_H, () => setExplodeMode(false), () => !explodeMode, 'inset'),
   addButton('Hands explode', -INNER + 0.213, ROW_Y[2], 0.14, BTN_H, () => setExplodeMode(true), () => explodeMode, 'inset'),
   addButton('Hologram', INNER - 0.0665, ROW_Y[2], 0.133, BTN_H, () => setHologram(!hologram), () => hologram),
-  addButton('Reset', -0.146, ROW_Y[3], 0.136, BTN_H, resetModel),
-  addButton('Recenter', 0, ROW_Y[3], 0.136, BTN_H, () => { placePending = true; }),
+  addButton('Reset', -0.146, ROW_Y[3], 0.136, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
+  addButton('Unlock', 0, ROW_Y[3], 0.136, BTN_H, () => setUnlocked(!unlocked), () => unlocked),
   addButton('Undo', 0.146, ROW_Y[3], 0.136, BTN_H, () => undoButton()),
 ];
+
+const resetButton = mainButtons.find((b) => b.label === 'Reset'), lockButton = mainButtons.find((b) => b.label === 'Unlock');
+
+/* Unlocked: pinch the panel to move it, or the ring to move the whole desk. Other buttons rest. */
+const LAYOUT = 'hologram-desk-panel';
+function setUnlocked(on) {
+  if (unlocked === on) return;
+  unlocked = on;
+  dropAll();
+  lockButton.label = on ? 'Lock' : 'Unlock';
+  resetButton.label = on ? 'Reset layout' : 'Reset';
+  lockButton.redraw();
+  resetButton.redraw();
+  grabBar.visible = on;
+  ring.material.uniforms.color.value.setHex(on ? 0xffffff : 0x49d6ff);
+  if (!on) saveLayout();
+  describe();
+}
+function saveLayout() {
+  try { localStorage.setItem(LAYOUT, JSON.stringify([...panelPos.toArray(), ...panelQuat.toArray()])); } catch { /* private mode */ }
+}
+function resetLayout() {
+  dropAll();
+  panelPos.copy(PANEL_HOME.pos);
+  panelQuat.copy(PANEL_HOME.quat);
+  placePending = true;      // brings the desk in front of you
+}
+try {
+  const kept = JSON.parse(localStorage.getItem(LAYOUT));
+  if (kept?.length === 7 && kept.every(Number.isFinite)) {
+    panel.position.copy(panelPos.fromArray(kept).clampLength(0, PANEL_REACH));
+    panel.quaternion.copy(panelQuat.fromArray(kept, 3).normalize());
+  }
+} catch { /* start from the usual place */ }
 
 /* The model list. With more models than rows, the last row turns the page. */
 let page = 0;
@@ -966,7 +1012,7 @@ function makeHand(index) {
   const h = {
     joints: renderer.xr.getHand(index), ray: renderer.xr.getController(index),
     isHand: false, connected: false, trigger: false,
-    tracked: false, lost: 0, pinching: false, grabbing: false, open: 0, near: false,
+    tracked: false, lost: 0, pinching: false, grabbing: false, open: 0, near: false, drag: null, dragAt: new THREE.Vector3(),
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
@@ -985,12 +1031,13 @@ function makeHand(index) {
 const hands = [makeHand(0), makeHand(1)];
 
 /* Scratch objects: nothing below this line allocates per frame. */
-const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 const two = { active: false, distance: 0, scale: 1, explode: 0, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
 
 function dropAll() {
   two.active = false;
   hands[0].grabbing = hands[1].grabbing = false;
+  hands[0].drag = hands[1].drag = null;
 }
 
 function readHand(h, dt) {
@@ -1030,7 +1077,7 @@ function readHand(h, dt) {
     h.open = gap < PINCH_OFF ? 0 : h.open + dt;
     h.pinching = h.open === 0 || (two.active && h.open < TWO_HAND_RELEASE);
   }
-  else { h.pinching = gap < PINCH_ON && !h.onPanel; h.open = 0; }
+  else { h.pinching = gap < PINCH_ON && (!h.onPanel || unlocked); h.open = 0; }
 }
 
 function poke(h) {
@@ -1086,7 +1133,7 @@ function updateGestures(dt) {
   // A relaxed hand can look like a pinch, so both must have closed near the model.
   if (a.pinching && !hadA) a.near = nearModel(a, TWO_HAND_MARGIN);
   if (b.pinching && !hadB) b.near = nearModel(b, TWO_HAND_MARGIN);
-  if (a.pinching && b.pinching && (two.active || (a.near && b.near))) {
+  if (a.pinching && b.pinching && (two.active || (a.near && b.near && !a.drag && !b.drag))) {
     if (!a.tracked || !b.tracked || a.open || b.open) return;   // brief dropout, or letting go: hold still
     const distance = Math.max(a.pos.distanceTo(b.pos), 0.04);
     _mid.addVectors(a.pos, b.pos).multiplyScalar(0.5);
@@ -1116,14 +1163,50 @@ function updateGestures(dt) {
   }
 
   two.active = false;
+  if (unlocked) { updateDrag(a, !hadA, dt); updateDrag(b, !hadB, dt); }
   updateGrab(a, !hadA);
   updateGrab(b, !hadB);
+}
+
+function updateDrag(h, mayStart, dt) {
+  if (!h.pinching) { h.drag = null; return; }
+  if (!h.tracked) return;
+  if (mayStart && !h.drag) {
+    const p = panel.worldToLocal(_v.copy(h.pos));
+    if (Math.abs(p.x) < PANEL_W / 2 + 0.03 && Math.abs(p.y) < PANEL_H / 2 + 0.04 && Math.abs(p.z) < 0.07) {
+      h.drag = panel;
+      h.dragAt.copy(p);
+    } else {
+      ring.getWorldPosition(_mid);
+      _v.copy(h.pos).sub(_mid);
+      if (Math.abs(_v.y) < 0.06 && Math.hypot(_v.x, _v.z) < 0.29) {
+        h.drag = ring;
+        h.dragAt.copy(desk.position).sub(h.pos);
+      }
+    }
+  }
+  if (h.drag === ring) {
+    _v.copy(h.pos).add(h.dragAt).sub(desk.position).multiplyScalar(1 - Math.exp(-18 * dt));
+    desk.position.add(_v);
+    targetPos.add(_v);
+    holder.position.add(_v);
+  } else if (h.drag === panel) {
+    // The panel turns to face you, and the pinched point stays in your fingers.
+    panel.getWorldQuaternion(_q);
+    _mid.copy(h.dragAt).applyQuaternion(_q).negate().add(h.pos);
+    _v.copy(camera.position).sub(_mid);
+    if (Math.hypot(_v.x, _v.z) > 0.12) {
+      _q.setFromRotationMatrix(_m.lookAt(camera.position, _mid, desk.up));
+      panelQuat.copy(desk.quaternion).invert().multiply(_q);
+    }
+    panelPos.copy(desk.worldToLocal(_mid)).clampLength(0, PANEL_REACH);
+  }
 }
 
 // A grab only begins on a fresh pinch, so the hand that lets go last never jerks the model.
 function updateGrab(h, mayStart) {
   if (!h.pinching) { h.grabbing = false; return; }
-  if (!h.tracked) return;
+  if (!h.tracked || h.drag) return;
   if (!h.grabbing && mayStart && nearModel(h)) startGrab(h);
   if (!h.grabbing) return;
   targetPos.copy(h.grabOffset).applyQuaternion(h.quat).add(h.pos);
@@ -1150,7 +1233,7 @@ function placeDesk(frame) {
 }
 
 /* -------------------------------------------------------------- frame loop */
-const HOVER = 0xffffff, IDLE = 0xdcdcdf;
+const HOVER = 0xffffff, IDLE = 0xdcdcdf, RESTING = 0x77777b;
 let last = 0;
 
 renderer.setAnimationLoop((now, frame) => {
@@ -1173,11 +1256,14 @@ renderer.setAnimationLoop((now, frame) => {
     b.lift += ((b.hover ? 1 : 0) - b.lift) * (1 - Math.exp(-20 * dt));
     b.mesh.position.z = 0.003 + b.lift * 0.003 - b.flash * 0.002;
     b.mesh.scale.setScalar(1 + b.lift * 0.03 - b.flash * 0.07);
-    b.mesh.material.color.setHex(b.hover ? HOVER : IDLE);
+    b.mesh.material.color.setHex(b.hover ? HOVER : unlocked && b !== lockButton && b !== resetButton ? RESTING : IDLE);
     if (b.isOn && b.isOn() !== b.on) { b.on = !b.on; b.redraw(); }   // only when it changes
   }
 
   const ease = 1 - Math.exp(-18 * dt);
+  panel.position.lerp(panelPos, ease);
+  panel.quaternion.slerp(panelQuat, ease);
+  grabBar.material.color.setHex(hands[0].drag === panel || hands[1].drag === panel ? 0x5fe3ff : 0xffffff);
   holder.position.lerp(targetPos, ease);
   holder.quaternion.slerp(targetQuat, ease);
   holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x, targetScale, ease));
@@ -1243,6 +1329,7 @@ async function enterXR() {
 }
 
 function leaveXR() {
+  setUnlocked(false);
   if (talk.state === 'listening') talk.stop();
   // Runs after three.js has finished restoring its own state.
   setTimeout(() => {
