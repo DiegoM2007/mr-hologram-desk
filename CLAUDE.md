@@ -8,7 +8,10 @@ Static WebXR app: all app code is in `index.html`, with no build step. This repo
 
 ## "Sync my models"
 
-Imports the user's own Claude 3D Builds designs as encrypted models. Run it only when asked.
+Imports the user's own Claude 3D Builds designs. Run it only when asked.
+
+The user chose to publish the first four object models without a password. For a new design, ask whether
+it should be public or locked, unless they already said.
 
 1. List the user's 3D Builds artifacts and compare them with `.private/sync.json` (slug, version, file).
    Skip unchanged ones. Skip scans or likenesses of people unless the user names one in that request.
@@ -17,9 +20,11 @@ Imports the user's own Claude 3D Builds designs as encrypted models. Run it only
 3. Export the built design with `model.export` and a `.json` file name. It keeps every part, colour and position.
 4. Convert it: `node tools/build-glb.mjs design.json .private/models/<name>.glb`.
    Put its display name in `.private/names.json`.
-5. Run `node tools/lock-models.mjs`. If there is no key yet, ask the user to run it with `--set-password`
-   in their own terminal. Never ask for, type or read the password.
+5. Public: copy the `.glb` into `models/`, run `node scan-models.js` and set its name in `models/manifest.json`.
+   Locked: run `node tools/lock-models.mjs`. If there is no key yet, ask the user to run it with `--set-password`
+   in their own terminal. Never ask for, type or read the password. That tool locks everything in
+   `.private/models/`, so keep public models out of that folder first.
 6. Compare the part count, colours and shape with the original, then update `.private/sync.json`.
-7. Before pushing, `git ls-files .private "*.glb" "*.gltf"` must print nothing unexpected. Keep private
-   model names and artifact links out of commits, docs and code.
-8. Commit `models/locked/` and `models/manifest.json`, push to `main`, wait for the deploy, then check the live site.
+7. Before pushing, check `git diff --cached --name-only`: nothing from `.private/`, and only the `.glb` files
+   that the user agreed to make public. Keep locked models' names and all artifact links out of the repo.
+8. Commit the changes in `models/`, push to `main`, wait for the deploy, then check the live site.

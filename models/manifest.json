@@ -1,8 +1,24 @@
 {
   "models": [
     {
+      "file": "barquito.glb",
+      "name": "Barquito de prueba"
+    },
+    {
+      "file": "nothing-phone-case.glb",
+      "name": "Funda Nothing Phone 4a"
+    },
+    {
+      "file": "oval-pole.glb",
+      "name": "Oval pole section"
+    },
+    {
       "file": "sample-reactor.js",
       "name": "Sample Reactor"
+    },
+    {
+      "file": "thinkpad-dock.glb",
+      "name": "ThinkPad T14s under-desk clamp dock"
     }
   ],
   "locked": []
