@@ -235,11 +235,12 @@ ring.position.y = -0.27;
 desk.add(ring);
 
 /* ----------------------------------------------------------- pokeable panel */
-const PANEL_W = 0.38, PANEL_H = 0.112;
+const PANEL_W = 0.38, PANEL_H = 0.22;
 const BTN_W = 0.085, BTN_H = 0.038;
+const ROW_W = 0.176, ROW_H = 0.032, ROWS = 6;   // model list: two columns, three rows
 const PRESS_Z = 0.006, REARM_Z = 0.02;
 const panel = new THREE.Group();
-panel.position.set(0, -0.265, 0.3);
+panel.position.set(0, -0.303, 0.338);
 panel.rotation.x = -Math.PI / 4;
 desk.add(panel);
 
@@ -274,7 +275,7 @@ const backing = canvasPlane(PANEL_W, PANEL_H, (ctx, w, h) => {
   const hint = 'Pinch: move  ·  Two pinches: zoom  ·  Two open palms: explode';
   ctx.fillStyle = '#93c3d2'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   fitText(ctx, hint, w - 90, 36, 500);
-  ctx.fillText(hint, w / 2, h * 0.41);
+  ctx.fillText(hint, w / 2, h * 0.209);
 });
 backing.redraw();
 backing.mesh.renderOrder = 1;
@@ -285,28 +286,33 @@ const readout = canvasPlane(PANEL_W - 0.03, 0.024, (ctx, w, h, text) => {
   fitText(ctx, text, w, 40, 500);
   ctx.fillText(text, w / 2, h / 2);
 });
-readout.mesh.position.set(0, 0.035, 0.001);
+readout.mesh.position.set(0, 0.089, 0.001);
 readout.mesh.renderOrder = 2;
 panel.add(readout.mesh);
 
 const basic = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
 
 const buttons = [];
-function addButton(label, col, action) {
-  const b = canvasPlane(BTN_W, BTN_H, (ctx, w, h) => {
-    ctx.beginPath(); ctx.roundRect(3, 3, w - 6, h - 6, 18);
-    ctx.fillStyle = 'rgb(28,84,102)'; ctx.fill();
-    ctx.strokeStyle = 'rgb(110,205,226)'; ctx.lineWidth = 3; ctx.stroke();
+function addButton(label, x, y, w, h, action) {
+  const button = { label, on: false, x, y, w, h, action, hover: false, flash: 0 };
+  const b = canvasPlane(w, h, (ctx, cw, ch) => {
+    ctx.beginPath(); ctx.roundRect(3, 3, cw - 6, ch - 6, 18);
+    ctx.fillStyle = button.on ? 'rgb(150,88,14)' : 'rgb(28,84,102)'; ctx.fill();
+    ctx.strokeStyle = button.on ? 'rgb(255,196,110)' : 'rgb(110,205,226)'; ctx.lineWidth = 3; ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    fitText(ctx, label, w - 28, 40, 600);
-    ctx.fillText(label, w / 2, h / 2);
+    fitText(ctx, button.label, cw - 28, 40, 600);
+    ctx.fillText(button.label, cw / 2, ch / 2);
   });
+  button.mesh = b.mesh;
+  button.redraw = b.redraw;
   b.redraw();
-  b.mesh.position.set((col - 1.5) * (BTN_W + 0.006), -0.026, 0.003);
+  b.mesh.position.set(x, y, 0.003);
   b.mesh.renderOrder = 2;
   panel.add(b.mesh);
-  buttons.push({ label, mesh: b.mesh, x: b.mesh.position.x, y: b.mesh.position.y, action, hover: false, flash: 0 });
+  buttons.push(button);
+  return button;
 }
+const hits = (b, p) => b.mesh.visible && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
 
 /* ------------------------------------------------------------ model state */
 // `holder` is what the hands move; it eases toward the target transform.
@@ -355,6 +361,8 @@ function show(index) {
   applyHologram();
   holder.add(current.pivot);
   ui.model.value = current.file;
+  page = Math.floor(models.indexOf(current) / perPage());
+  drawRows();
   describe();
 }
 const nextModel = () => show(models.indexOf(current) + 1);
@@ -363,10 +371,36 @@ function setHologram(on) {
   applyHologram();
 }
 
-addButton('Next Model', 0, nextModel);
-addButton('Reset', 1, resetModel);
-addButton('Recenter', 2, () => { placePending = true; });
-addButton('Reload Models', 3, () => loadAll());
+const column = (i) => (i - 1.5) * (BTN_W + 0.006);
+addButton('Next Model', column(0), 0.028, BTN_W, BTN_H, nextModel);
+addButton('Reset', column(1), 0.028, BTN_W, BTN_H, resetModel);
+addButton('Recenter', column(2), 0.028, BTN_W, BTN_H, () => { placePending = true; });
+addButton('Reload Models', column(3), 0.028, BTN_W, BTN_H, () => loadAll());
+
+/* The model list. With more models than rows, the last row turns the page. */
+let page = 0;
+const rows = Array.from({ length: ROWS }, (_, i) =>
+  addButton('', (i % 2 - 0.5) * (ROW_W + 0.006), -0.012 - Math.floor(i / 2) * (ROW_H + 0.004), ROW_W, ROW_H, () => pickRow(i)));
+const perPage = () => (models.length > ROWS ? ROWS - 1 : ROWS);
+function pickRow(i) {
+  if (i === perPage()) {
+    page = (page + 1) % Math.ceil(models.length / perPage());
+    drawRows();
+  } else {
+    const index = page * perPage() + i;
+    if (models[index] && models[index] !== current) show(index);
+  }
+}
+function drawRows() {
+  const n = perPage();
+  rows.forEach((row, i) => {
+    const more = i === n, model = more ? null : models[page * n + i];
+    row.mesh.visible = more || !!model;
+    row.on = !!model && model === current;
+    row.label = more ? `More (${page + 1}/${Math.ceil(models.length / n)})` : model?.name ?? '';
+    row.redraw();
+  });
+}
 
 /* ------------------------------------------------- import + explode index */
 const draco = new DRACOLoader().setDecoderPath(CDN + 'libs/draco/gltf/');
@@ -634,7 +668,11 @@ async function loadAll() {
     if (old.length) {
       show(Math.max(0, models.findIndex((m) => m.file === wanted)));
       old.forEach(dispose);
-    } else describe();
+    } else {
+      page = Math.floor(models.indexOf(current) / perPage());
+      drawRows();
+      describe();
+    }
     if (failed.length) say('Could not load ' + failed.join('; '));
   } catch (err) {
     console.error(err);
@@ -771,7 +809,7 @@ function poke(h) {
   if (h.onPanel) {
     for (let i = 0; i < buttons.length; i++) {
       const b = buttons[i];
-      if (Math.abs(p.x - b.x) > BTN_W / 2 || Math.abs(p.y - b.y) > BTN_H / 2) continue;
+      if (!hits(b, p)) continue;
       b.hover = true;
       if (pressed) { b.flash = 1; b.action(); }
       break;
@@ -1040,7 +1078,7 @@ function panelHit(e) {
 renderer.domElement.addEventListener('pointerdown', (e) => {
   const p = panelHit(e);
   if (!p) return;
-  const b = buttons.find((q) => Math.abs(p.x - q.x) < BTN_W / 2 && Math.abs(p.y - q.y) < BTN_H / 2);
+  const b = buttons.find((q) => hits(q, p));
   if (b) { b.flash = 1; b.action(); }
 });
 

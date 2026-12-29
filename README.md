@@ -48,6 +48,7 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Pinch or close one hand on the model | Move and rotate |
 | Pinch with both hands, spread or close | Zoom from 0.2x to 4x, and move |
 | Two open palms facing each other around the model, spread or close | Explode or assemble |
+| Poke a model's name on the panel | Switch to that model without leaving AR |
 | Poke a panel button | Next Model, Reset, Recenter, Reload Models |
 
 The base ring brightens when a hand can grab, turns amber while you hold or zoom, and pink while you explode.
