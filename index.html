@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<!--
+  MR HOLOGRAM DESK - Three.js + WebXR, tuned for Meta Quest 3S (Meta Quest Browser)
+
+  ADD A CLAUDE ARTIFACT MODEL IN 10 SECONDS
+    1. Drop  my-model.js  (or .glb / .gltf)  into  models/
+    2. git push   -> the GitHub Action rebuilds models/manifest.json and redeploys
+       (testing locally instead? run:  node scan-models.js )
+    3. Press "Reload Models" on the desk panel.
+
+  A .js model is an ES module with one default export:
+    export default function buildModel(THREE) {
+      const group = new THREE.Group();
+      group.add(new THREE.Mesh(...));   // one mesh per part = better exploded view
+      return group;                     // any size or position: it is auto-fitted
+    }
+  Optional: group.userData.update = (seconds, delta) => { ... }  runs every frame.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MR Hologram Desk</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --cyan: #5fe3ff; --line: #21495a; --bg: #061017; }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: var(--bg); color: #d9f4fb; font: 15px/1.45 system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; display: block; }
+  header { position: fixed; left: 24px; top: 20px; max-width: 340px; pointer-events: none; }
+  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 650; }
+  header p { margin: 0; color: #93b8c4; }
+  #enter {
+    position: fixed; left: 24px; top: 118px; max-width: 340px;
+    min-height: 64px; padding: 0 36px; border: 0; border-radius: 12px;
+    background: var(--cyan); color: #03222c; font: 650 21px system-ui, sans-serif; cursor: pointer;
+  }
+  #enter:hover { background: #9beeff; }
+  #enter:disabled { background: #17303b; color: #93b8c4; font-size: 16px; cursor: default; }
+  #tools {
+    position: fixed; right: 20px; top: 20px; width: 250px; padding: 14px;
+    display: grid; gap: 12px; background: #0a1a23ee; border: 1px solid var(--line); border-radius: 12px;
+  }
+  #tools label { display: grid; gap: 4px; }
+  #tools label.check { display: flex; gap: 8px; align-items: center; }
+  #tools input { accent-color: var(--cyan); }
+  #tools select, #tools button {
+    width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: #102833; color: inherit; font: inherit; cursor: pointer;
+  }
+  #tools button:hover { border-color: var(--cyan); }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #status { margin: 0; color: #93b8c4; font-size: 13px; overflow-wrap: anywhere; }
+  @media (max-width: 640px) {
+    header p { display: none; }
+    #tools { top: 60px; right: 12px; width: 210px; }
+    #enter { inset: auto 16px 16px; max-width: none; padding: 0 12px; }
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header>
+  <h1>MR Hologram Desk</h1>
+  <p>Drag to orbit, scroll to zoom. The floating panel is clickable here too.</p>
+</header>
+
+<section id="tools" aria-label="Preview controls">
+  <label>Model <select id="model"></select></label>
+  <label>Explode <input id="explode" type="range" min="0" max="1" step="0.001" value="0"></label>
+  <label class="check"><input id="holo" type="checkbox" checked> Hologram accent</label>
+  <div class="row">
+    <button id="reset" type="button">Reset</button>
+    <button id="reload" type="button">Reload Models</button>
+  </div>
+  <p id="status" role="status">Loading…</p>
+</section>
+
+<button id="enter" type="button" disabled>Checking for WebXR…</button>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+
+/* ------------------------------------------------------------------ config */
+const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
+const DESK_DISTANCE = 0.7;      // in front of the user (m)
+const MODEL_RADIUS = 0.225;     // = a 0.45 m wide bounding sphere
+const SCALE_MIN = 0.2, SCALE_MAX = 4;
+const PINCH_ON = 0.018;         // tips closer than this start a pinch...
+const PINCH_OFF = 0.036;        // ...and must separate past this to end it
+const TRACKING_GRACE = 0.2;     // seconds a pinch survives lost tracking
+const GRAB_MARGIN = 0.08;       // how far outside the model a grab still counts (m)
+const EXPLODE_TRAVEL = 0.35;    // two-hand spread for a full 0 -> 1 explode (m)
+const MAX_HOLO_PARTS = 150;     // skip the accent on very heavy models
+const CDN = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/';
+
+const $ = (id) => document.getElementById(id);
+const ui = { model: $('model'), explode: $('explode'), holo: $('holo'), status: $('status'), enter: $('enter') };
+
+/* ---------------------------------------------------------------- renderer */
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.xr.enabled = true;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const PREVIEW_BG = new THREE.Color(0x061017);
+scene.background = PREVIEW_BG;
+
+const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 50);
+camera.position.set(0.3, 1.42, 0.38);
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.target.set(0, DESK_HEIGHT - 0.08, -DESK_DISTANCE);
+orbit.enableDamping = true;
+orbit.minDistance = 0.25;
+orbit.maxDistance = 5;
+
+function resize() {
+  if (renderer.xr.isPresenting) return;
+  camera.aspect = innerWidth / innerHeight;
+  // Portrait windows need a taller view to fit the same desk width.
+  camera.fov = camera.aspect < 1 ? 72 : 50;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', resize);
+resize();
+
+/* Lighting: the soft environment gives dark metals something to reflect. */
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.7;
+pmrem.dispose();
+scene.add(new THREE.HemisphereLight(0xdff6ff, 0x3a4650, 1.4));
+const key = new THREE.DirectionalLight(0xffffff, 1.8);
+key.position.set(1, 3, 1.5);
+scene.add(key);
+
+/* --------------------------------------------------------- glow materials */
+// Adds light without raising framebuffer alpha, so passthrough is never darkened.
+const GLOW = {
+  transparent: true, depthWrite: false,
+  blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+  blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor,
+  blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+};
+const time = { value: 0 };
+
+const fresnelMaterial = new THREE.ShaderMaterial({
+  ...GLOW, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  uniforms: { time, color: { value: new THREE.Color(0x3fd0ff) } },
+  vertexShader: `
+    varying vec3 vNormalV; varying vec3 vViewV; varying float vY;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vNormalV = normalMatrix * normal; vViewV = -mv.xyz;
+      vY = (modelMatrix * vec4(position, 1.0)).y;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    uniform float time; uniform vec3 color;
+    varying vec3 vNormalV; varying vec3 vViewV; varying float vY;
+    void main() {
+      float rim = pow(1.0 - abs(dot(normalize(vNormalV), normalize(vViewV))), 2.6);
+      float scan = 0.8 + 0.2 * sin(vY * 500.0 - time * 3.0);
+      gl_FragColor = vec4(color, rim * scan * 0.55);
+    }`,
+});
+const edgeMaterial = new THREE.LineBasicMaterial({ ...GLOW, color: 0x5fe3ff, opacity: 0.28, toneMapped: false });
+
+/* -------------------------------------------------------------------- desk */
+// The desk origin is the model's rest position (its centre).
+const desk = new THREE.Group();
+desk.position.set(0, DESK_HEIGHT, -DESK_DISTANCE);
+scene.add(desk);
+
+const ring = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.5, 0.5),
+  new THREE.ShaderMaterial({
+    ...GLOW, side: THREE.DoubleSide,
+    uniforms: { time, color: { value: new THREE.Color(0x49d6ff) } },
+    vertexShader: 'varying vec2 p; void main() { p = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform float time; uniform vec3 color; varying vec2 p;
+      float band(float r, float at, float w) { return 1.0 - smoothstep(0.0, w, abs(r - at)); }
+      void main() {
+        float r = length(p), a = atan(p.y, p.x);
+        float main_ = band(r, 0.82, 0.018);
+        float halo = band(r, 0.82, 0.17) * 0.28;
+        float dash = band(r, 0.70, 0.014) * smoothstep(0.1, 0.25, sin(a * 24.0 + time * 0.8)) * 0.7;
+        float arc = band(r, 0.92, 0.012) * smoothstep(0.2, 0.3, sin(a * 3.0 - time * 0.5)) * 0.8;
+        float fill = (1.0 - smoothstep(0.0, 0.8, r)) * 0.10;
+        gl_FragColor = vec4(color, (main_ + halo + dash + arc + fill) * (0.88 + 0.12 * sin(time * 1.6)));
+      }`,
+  }),
+);
+ring.rotation.x = -Math.PI / 2;
+ring.position.y = -0.27;
+desk.add(ring);
+
+/* ----------------------------------------------------------- pokeable panel */
+const PANEL_W = 0.38, PANEL_H = 0.178;
+const BTN_W = 0.085, BTN_H = 0.038;
+const TRACK_HALF = 0.14, TRACK_Y = 0.028;
+const PRESS_Z = 0.006, REARM_Z = 0.02;
+const panel = new THREE.Group();
+panel.position.set(0, -0.265, 0.3);
+panel.rotation.x = -Math.PI / 4;
+desk.add(panel);
+
+function canvasPlane(w, h, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * 3200);
+  canvas.height = Math.round(h * 3200);
+  const ctx = canvas.getContext('2d');
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }),
+  );
+  const redraw = (text) => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    draw(ctx, canvas.width, canvas.height, text);
+    map.needsUpdate = true;
+  };
+  return { mesh, redraw };
+}
+function fitText(ctx, text, maxWidth, size, weight) {
+  do ctx.font = `${weight} ${size}px system-ui, sans-serif`;
+  while (ctx.measureText(text).width > maxWidth && --size > 14);
+}
+
+const backing = canvasPlane(PANEL_W, PANEL_H, (ctx, w, h) => {
+  ctx.beginPath(); ctx.roundRect(3, 3, w - 6, h - 6, 36);
+  ctx.fillStyle = 'rgba(5,22,31,0.82)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(95,227,255,0.55)'; ctx.lineWidth = 3; ctx.stroke();
+});
+backing.redraw();
+backing.mesh.renderOrder = 1;
+panel.add(backing.mesh);
+
+const readout = canvasPlane(PANEL_W - 0.03, 0.024, (ctx, w, h, text) => {
+  ctx.fillStyle = '#d9f4fb'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  fitText(ctx, text, w, 40, 500);
+  ctx.fillText(text, w / 2, h / 2);
+});
+readout.mesh.position.set(0, 0.066, 0.001);
+readout.mesh.renderOrder = 2;
+panel.add(readout.mesh);
+
+const basic = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
+const track = new THREE.Mesh(new THREE.BoxGeometry(TRACK_HALF * 2, 0.005, 0.002), basic(0x2b6577));
+track.position.set(0, TRACK_Y, 0.002);
+const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.005, 0.003), basic(0x5fe3ff));
+fill.position.set(0, TRACK_Y, 0.002);
+const knob = new THREE.Mesh(new THREE.SphereGeometry(0.011, 20, 14), basic(0xd9f9ff));
+knob.position.set(-TRACK_HALF, TRACK_Y, 0.004);
+panel.add(track, fill, knob);
+
+const buttons = [];
+function addButton(label, col, row, action, isOn = null) {
+  const b = canvasPlane(BTN_W, BTN_H, (ctx, w, h) => {
+    ctx.beginPath(); ctx.roundRect(3, 3, w - 6, h - 6, 18);
+    ctx.fillStyle = 'rgb(28,84,102)'; ctx.fill();
+    ctx.strokeStyle = 'rgb(110,205,226)'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitText(ctx, label, w - 28, 40, 600);
+    ctx.fillText(label, w / 2, h / 2);
+  });
+  b.redraw();
+  b.mesh.position.set((col - 1.5) * (BTN_W + 0.006), -0.019 - row * (BTN_H + 0.006), 0.003);
+  b.mesh.renderOrder = 2;
+  panel.add(b.mesh);
+  buttons.push({ label, mesh: b.mesh, x: b.mesh.position.x, y: b.mesh.position.y, action, isOn, hover: false, flash: 0 });
+}
+
+/* ------------------------------------------------------------ model state */
+// `holder` is what the hands move; it eases toward the target transform.
+const holder = new THREE.Group();
+holder.position.copy(desk.position);
+scene.add(holder);
+const targetPos = desk.position.clone();
+const targetQuat = new THREE.Quaternion();
+let targetScale = 1;
+
+let models = [];
+let current = null;
+let explodeTarget = 0, explodeNow = 0;
+let explodeMode = false, hologram = true, loading = false;
+
+function say(text) {
+  ui.status.textContent = text;
+  readout.redraw(text);
+}
+function setExplode(v) {
+  explodeTarget = THREE.MathUtils.clamp(v, 0, 1);
+  if (!renderer.xr.isPresenting) ui.explode.value = explodeTarget;
+}
+function goHome() {
+  targetPos.copy(desk.position);
+  targetQuat.copy(desk.quaternion);
+  targetScale = 1;
+}
+function resetModel() {
+  setExplode(0);
+  goHome();
+  dropAll();
+}
+function describe() {
+  if (!current) return;
+  const n = current.parts.length;
+  say(explodeMode
+    ? 'Explode Mode: pinch with both hands and spread'
+    : `${current.name}  ·  ${n} part${n === 1 ? ' (nothing to explode)' : 's'}  ·  ${models.indexOf(current) + 1}/${models.length}`);
+}
+function show(index) {
+  if (!models.length) return;
+  if (current) holder.remove(current.pivot);
+  current = models[(index + models.length) % models.length];
+  explodeNow = 0;
+  setExplode(0);
+  applyExplode(0);
+  applyHologram();
+  holder.add(current.pivot);
+  ui.model.value = current.file;
+  describe();
+}
+const nextModel = () => show(models.indexOf(current) + 1);
+function setHologram(on) {
+  hologram = ui.holo.checked = on;
+  applyHologram();
+}
+
+addButton('Assemble', 0, 0, () => setExplode(0));
+addButton('Explode', 1, 0, () => setExplode(1));
+addButton('Reset', 2, 0, resetModel);
+addButton('Next Model', 3, 0, nextModel);
+addButton('Explode Mode', 0, 1, () => { explodeMode = !explodeMode; dropAll(); describe(); }, () => explodeMode);
+addButton('Hologram', 1, 1, () => setHologram(!hologram), () => hologram);
+addButton('Recenter', 2, 1, () => { placePending = true; });
+addButton('Reload Models', 3, 1, () => loadAll());
+
+/* ------------------------------------------------- import + explode index */
+const draco = new DRACOLoader().setDecoderPath(CDN + 'libs/draco/gltf/');
+const gltfLoader = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
+
+async function loadModel(entry, stamp) {
+  const file = typeof entry === 'string' ? entry : entry.file;
+  const name = entry.name || file.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
+  const url = new URL('models/' + file.split('/').map(encodeURIComponent).join('/') + '?v=' + stamp, document.baseURI).href;
+  let object;
+  if (/\.js$/i.test(file)) {
+    const mod = await import(url);
+    const build = mod.default ?? mod.buildModel;
+    if (typeof build !== 'function') throw new Error('needs "export default function buildModel(THREE)"');
+    object = await build(THREE);
+  } else if (/\.(glb|gltf)$/i.test(file)) {
+    object = (await gltfLoader.loadAsync(url)).scene;
+  } else {
+    throw new Error('unsupported file type');
+  }
+  if (!object?.isObject3D) throw new Error('did not return a THREE.Object3D');
+  return prepare(object, file, name);
+}
+
+/** Centres and fits the model, then stores every part's rest position and outward offset. */
+function prepare(object, file, name) {
+  const pivot = new THREE.Group();
+  pivot.add(object);
+  pivot.updateMatrixWorld(true);
+
+  const meshes = [];
+  object.traverse((o) => {
+    if (o.isMesh) meshes.push(o);
+    else if (o.isLine || o.isPoints) {
+      // Loose lines are parts; lines attached to a mesh already travel with it.
+      let p = o.parent;
+      while (p && !p.isMesh) p = p.parent;
+      if (!p) meshes.push(o);
+    }
+  });
+  if (!meshes.length) throw new Error('contains no meshes');
+
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  const infos = meshes.map((mesh) => {
+    const own = new THREE.Box3();
+    if (mesh.isInstancedMesh) {
+      mesh.computeBoundingBox();
+      own.copy(mesh.boundingBox);
+    } else {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      own.copy(mesh.geometry.boundingBox);
+    }
+    own.applyMatrix4(mesh.matrixWorld);
+    box.union(own);
+    return { mesh, own, center: own.getCenter(new THREE.Vector3()), radius: own.getSize(v).length() / 2 };
+  });
+  const center = box.getCenter(new THREE.Vector3());
+
+  // Exact radius from the vertices, so round models are not shrunk by their box corners.
+  let r2 = 0;
+  for (const { mesh, own } of infos) {
+    if (mesh.isMesh && !mesh.isInstancedMesh) {
+      for (let i = 0, n = mesh.geometry.attributes.position.count; i < n; i++) {
+        r2 = Math.max(r2, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).distanceToSquared(center));
+      }
+    } else {
+      for (let i = 0; i < 8; i++) {
+        v.set(i & 1 ? own.max.x : own.min.x, i & 2 ? own.max.y : own.min.y, i & 4 ? own.max.z : own.min.z);
+        r2 = Math.max(r2, v.distanceToSquared(center));
+      }
+    }
+  }
+  const R = Math.sqrt(r2);
+  if (!(R > 0) || !Number.isFinite(R)) throw new Error('has no measurable size');
+
+  // Parts sitting on the centre have no outward direction: stack them along the thinnest axis.
+  const size = box.getSize(new THREE.Vector3());
+  const axis = new THREE.Vector3();
+  axis.setComponent(size.z <= size.x && size.z <= size.y ? 2 : size.y <= size.x ? 1 : 0, 1);
+  const central = infos.filter((p) => p.center.distanceTo(center) < R * 0.02).sort((a, b) => a.radius - b.radius);
+
+  const moves = new Map();   // mesh -> outward move in pivot space
+  const linear = new THREE.Matrix3();
+  let explodedRadius = R;
+  const parts = infos.map((info) => {
+    const move = info.center.clone().sub(center);
+    const distance = move.length();
+    const slot = central.indexOf(info);
+    if (slot >= 0) move.copy(axis).multiplyScalar((slot % 2 ? 1 : -1) * Math.ceil(slot / 2) * R * 0.45);
+    else move.multiplyScalar((R * 0.2 + distance) / distance);
+    moves.set(info.mesh, move);
+    explodedRadius = Math.max(explodedRadius, v.copy(info.center).sub(center).add(move).length() + info.radius);
+
+    // A mesh nested in another mesh inherits that move, so only the difference is applied.
+    const offset = move.clone();
+    let p = info.mesh.parent;
+    while (p && !moves.has(p)) p = p.parent;
+    if (p) offset.sub(moves.get(p));
+    offset.applyMatrix3(linear.setFromMatrix4(info.mesh.parent.matrixWorld).invert());
+    return { mesh: info.mesh, home: info.mesh.position.clone(), offset };
+  });
+
+  const fit = MODEL_RADIUS / R;
+  pivot.scale.setScalar(fit);
+  pivot.position.copy(center).multiplyScalar(-fit);
+  const update = typeof object.userData.update === 'function' ? object.userData.update : null;
+  return { file, name, pivot, parts, update, explodedRadius: explodedRadius * fit, accents: null };
+}
+
+function applyExplode(amount) {
+  const parts = current.parts;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    p.mesh.position.copy(p.home).addScaledVector(p.offset, amount);
+  }
+}
+
+function applyHologram() {
+  if (!current) return;
+  if (hologram && !current.accents) {
+    current.accents = [];
+    if (current.parts.length <= MAX_HOLO_PARTS) {
+      for (const { mesh } of current.parts) {
+        if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh) continue;
+        const rim = new THREE.Mesh(mesh.geometry, fresnelMaterial);
+        mesh.add(rim);
+        current.accents.push(rim);
+        if (mesh.geometry.attributes.position.count < 40000) {
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 28), edgeMaterial);
+          mesh.add(edges);
+          current.accents.push(edges);
+        }
+      }
+    }
+  }
+  if (current.accents) for (const a of current.accents) a.visible = hologram;
+}
+
+function dispose(model) {
+  model.pivot.removeFromParent();
+  model.pivot.traverse((o) => {
+    o.geometry?.dispose();
+    if (!o.material) return;
+    for (const m of [o.material].flat()) {
+      if (m === fresnelMaterial || m === edgeMaterial) continue;
+      for (const value of Object.values(m)) if (value?.isTexture) value.dispose();
+      m.dispose();
+    }
+  });
+}
+
+async function loadAll() {
+  if (loading) return;
+  loading = true;
+  const old = models, keep = current?.file, fresh = [], failed = [];
+  const stamp = Date.now();   // skips browser caches so new files always appear
+  say('Loading models…');
+  try {
+    const res = await fetch('./models/manifest.json?v=' + stamp, { cache: 'no-store' });
+    if (!res.ok) throw new Error('manifest.json: HTTP ' + res.status);
+    const manifest = await res.json();
+    for (const entry of Array.isArray(manifest) ? manifest : manifest.models) {
+      const file = typeof entry === 'string' ? entry : entry.file;
+      try {
+        fresh.push(await loadModel(entry, stamp));
+        if (!old.length) {          // first visit: show the first model straight away
+          models = fresh;
+          if (fresh.length === 1) show(0);
+        }
+      } catch (err) {
+        console.error('Model failed:', file, err);
+        failed.push(`${file}: ${err.message}`);
+      }
+    }
+    if (!fresh.length) throw new Error(failed[0] ?? 'manifest.json lists no models');
+    const wanted = old.length ? keep : current.file;
+    models = fresh;
+    ui.model.replaceChildren(...models.map((m) => new Option(m.name, m.file)));
+    ui.model.value = wanted;
+    if (old.length) {
+      show(Math.max(0, models.findIndex((m) => m.file === wanted)));
+      old.forEach(dispose);
+    } else describe();
+    if (failed.length) say('Could not load ' + failed.join('; '));
+  } catch (err) {
+    console.error(err);
+    say('Load failed. ' + err.message);
+  } finally {
+    loading = false;
+  }
+}
+
+/* ------------------------------------------------------------------- hands */
+const handMaterial = new THREE.MeshStandardMaterial({
+  color: 0x1b8fb3, emissive: 0x0c5f7a, roughness: 0.5, transparent: true, opacity: 0.38,
+});
+const handFactory = new XRHandModelFactory(null, (object) => {
+  object.traverse((o) => { if (o.isMesh) o.material = handMaterial; });
+});
+
+function makeHand(index) {
+  const h = {
+    joints: renderer.xr.getHand(index), ray: renderer.xr.getController(index),
+    isHand: false, connected: false, trigger: false,
+    tracked: false, lost: 0, pinching: false, grabbing: false,
+    pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
+    local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
+    grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
+    cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
+  };
+  h.joints.add(handFactory.createHandModel(h.joints, 'mesh'));
+  h.cursor.visible = false;
+  scene.add(h.joints, h.ray, h.cursor);
+  // Touch controllers work too: the trigger is the pinch.
+  h.ray.addEventListener('connected', (e) => { h.connected = true; h.isHand = !!e.data.hand; h.trigger = false; });
+  h.ray.addEventListener('disconnected', () => { h.connected = h.trigger = false; });
+  h.ray.addEventListener('selectstart', () => { h.trigger = true; });
+  h.ray.addEventListener('selectend', () => { h.trigger = false; });
+  return h;
+}
+const hands = [makeHand(0), makeHand(1)];
+
+/* Scratch objects: nothing below this line allocates per frame. */
+const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quaternion();
+const two = { active: false, distance: 0, scale: 1, explode: 0, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
+
+function dropAll() {
+  two.active = false;
+  hands[0].grabbing = hands[1].grabbing = false;
+}
+
+function readHand(h, dt) {
+  let gap = 0;
+  h.tracked = false;
+  if (h.connected && h.isHand) {
+    const j = h.joints.joints, thumb = j['thumb-tip'], index = j['index-finger-tip'], wrist = j.wrist;
+    if (h.joints.visible && thumb?.visible && index?.visible && wrist?.visible) {
+      h.tracked = true;
+      gap = thumb.position.distanceTo(index.position);
+      h.pos.addVectors(thumb.position, index.position).multiplyScalar(0.5);
+      h.quat.copy(wrist.quaternion);
+      h.tip.copy(index.position);
+    }
+  } else if (h.connected && h.ray.visible) {
+    h.tracked = true;
+    gap = h.trigger ? 0 : 1;
+    h.quat.copy(h.ray.quaternion);
+    h.tip.set(0, 0, -0.06).applyQuaternion(h.quat).add(h.ray.position);
+    h.pos.copy(h.tip);
+  }
+  h.cursor.visible = h.tracked && !h.isHand;
+  if (h.cursor.visible) h.cursor.position.copy(h.tip);
+
+  if (!h.tracked) {
+    h.lost += dt;
+    h.armed = h.sliding = h.onPanel = false;
+    h.prevZ = -1;
+    if (h.lost > TRACKING_GRACE) h.pinching = false;
+    return;
+  }
+  h.lost = 0;
+  poke(h);
+  // Hysteresis: inside the PINCH_ON..PINCH_OFF band the previous state is kept.
+  if (h.pinching) h.pinching = gap < PINCH_OFF;
+  else h.pinching = gap < PINCH_ON && !h.onPanel;
+}
+
+function poke(h) {
+  const p = panel.worldToLocal(h.local.copy(h.tip));
+  const inside = Math.abs(p.x) < PANEL_W / 2 && Math.abs(p.y) < PANEL_H / 2;
+  h.onPanel = inside && p.z < 0.05 && p.z > -0.05;
+  if (h.pinching) { h.armed = h.sliding = false; h.prevZ = p.z; return; }
+
+  if (h.sliding) {
+    if (p.z > REARM_Z || p.z < -0.06 || Math.abs(p.y - TRACK_Y) > 0.05) h.sliding = false;
+    else setExplode((p.x / TRACK_HALF + 1) / 2);
+    h.prevZ = p.z;
+    return;
+  }
+  if (p.z > REARM_Z) h.armed = true;
+  const pressed = h.armed && h.prevZ > PRESS_Z && p.z <= PRESS_Z;
+  if (pressed) {
+    h.armed = false;
+    if (Math.abs(p.y - TRACK_Y) < 0.017 && Math.abs(p.x) < TRACK_HALF + 0.015) h.sliding = true;
+  }
+  if (h.onPanel) {
+    for (let i = 0; i < buttons.length; i++) {
+      const b = buttons[i];
+      if (Math.abs(p.x - b.x) > BTN_W / 2 || Math.abs(p.y - b.y) > BTN_H / 2) continue;
+      b.hover = true;
+      if (pressed) { b.flash = 1; b.action(); }
+      break;
+    }
+  }
+  h.prevZ = p.z;
+}
+
+function nearModel(h) {
+  if (!current) return false;
+  const r = THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x;
+  return h.pos.distanceTo(holder.position) < r + GRAB_MARGIN;
+}
+
+function startGrab(h) {
+  h.grabbing = true;
+  _q.copy(h.quat).invert();
+  h.grabOffset.copy(holder.position).sub(h.pos).applyQuaternion(_q);
+  h.grabQuat.copy(_q).multiply(holder.quaternion);
+  targetScale = holder.scale.x;
+}
+
+function updateGestures(dt) {
+  const a = hands[0], b = hands[1];
+  const hadA = a.pinching, hadB = b.pinching;
+  readHand(a, dt);
+  readHand(b, dt);
+
+  if (a.pinching && b.pinching) {
+    if (!a.tracked || !b.tracked) return;   // brief dropout: hold still
+    const distance = Math.max(a.pos.distanceTo(b.pos), 0.04);
+    _mid.addVectors(a.pos, b.pos).multiplyScalar(0.5);
+    if (!two.active) {
+      two.active = true;
+      a.grabbing = b.grabbing = false;
+      two.distance = distance;
+      two.scale = holder.scale.x;
+      two.explode = explodeTarget;
+      two.mid.copy(_mid);
+      two.pos.copy(holder.position);
+      targetPos.copy(holder.position);
+      targetQuat.copy(holder.quaternion);
+    }
+    if (explodeMode) {
+      setExplode(two.explode + (distance - two.distance) / EXPLODE_TRAVEL);
+    } else {
+      targetScale = THREE.MathUtils.clamp(two.scale * distance / two.distance, SCALE_MIN, SCALE_MAX);
+      // Scale about the point between the hands, and follow it as it moves.
+      targetPos.copy(two.pos).sub(two.mid).multiplyScalar(targetScale / two.scale).add(_mid);
+    }
+    return;
+  }
+
+  const wasTwo = two.active;
+  two.active = false;
+  updateGrab(a, (wasTwo && !explodeMode) || !hadA);
+  updateGrab(b, (wasTwo && !explodeMode) || !hadB);
+}
+
+// A grab only begins on a fresh pinch, or when one hand lets go of a two-hand pinch.
+function updateGrab(h, mayStart) {
+  if (!h.pinching) { h.grabbing = false; return; }
+  if (!h.tracked) return;
+  if (!h.grabbing && mayStart && nearModel(h)) startGrab(h);
+  if (!h.grabbing) return;
+  targetPos.copy(h.grabOffset).applyQuaternion(h.quat).add(h.pos);
+  targetQuat.copy(h.quat).multiply(h.grabQuat);
+}
+
+/* --------------------------------------------------------------- placement */
+let placePending = false, hasFloor = true;
+function placeDesk(frame) {
+  const pose = frame.getViewerPose(renderer.xr.getReferenceSpace());
+  if (!pose) return;
+  placePending = false;
+  const { position: p, orientation: o } = pose.transform;
+  _v.set(0, 0, -1).applyQuaternion(_q.set(o.x, o.y, o.z, o.w)).setY(0);
+  if (_v.lengthSq() < 0.01) _v.set(0, 0, -1);   // looking straight up or down
+  _v.normalize();
+  desk.rotation.y = Math.atan2(-_v.x, -_v.z);
+  desk.position.set(p.x, 0, p.z).addScaledVector(_v, DESK_DISTANCE);
+  // Without a floor origin, or on a low seat, stay just below eye level.
+  desk.position.y = hasFloor ? Math.min(DESK_HEIGHT, p.y - 0.15) : p.y - 0.4;
+  desk.updateMatrixWorld(true);
+  dropAll();
+  goHome();
+}
+
+/* -------------------------------------------------------------- frame loop */
+const HOVER = 0xffffff, IDLE = 0xd3e4e9, ACTIVE = 0xffc45c;
+let last = 0;
+
+renderer.setAnimationLoop((now, frame) => {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  time.value = (now / 1000) % 1000;
+
+  for (let i = 0; i < buttons.length; i++) buttons[i].hover = false;
+  if (frame) {
+    if (placePending) placeDesk(frame);
+    updateGestures(dt);
+  } else {
+    if (placePending) { placePending = false; goHome(); }
+    orbit.update();
+  }
+  for (let i = 0; i < buttons.length; i++) {
+    const b = buttons[i];
+    b.flash = Math.max(0, b.flash - dt * 5);
+    b.mesh.position.z = 0.003 - b.flash * 0.0015;
+    b.mesh.scale.setScalar(1 - b.flash * 0.07);
+    b.mesh.material.color.setHex(b.isOn && b.isOn() ? ACTIVE : b.hover ? HOVER : IDLE);
+  }
+
+  const ease = 1 - Math.exp(-18 * dt);
+  holder.position.lerp(targetPos, ease);
+  holder.quaternion.slerp(targetQuat, ease);
+  holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x, targetScale, ease));
+
+  if (current) {
+    if (explodeNow !== explodeTarget) {
+      explodeNow = THREE.MathUtils.lerp(explodeNow, explodeTarget, 1 - Math.exp(-8 * dt));
+      if (Math.abs(explodeNow - explodeTarget) < 0.0005) explodeNow = explodeTarget;
+      applyExplode(explodeNow);
+    }
+    if (current.update) current.update(now / 1000, dt);
+  }
+  knob.position.x = (explodeNow * 2 - 1) * TRACK_HALF;
+  fill.scale.x = Math.max(explodeNow * TRACK_HALF * 2, 0.0001);
+  fill.position.x = (explodeNow - 1) * TRACK_HALF;
+
+  renderer.render(scene, camera);
+});
+
+/* -------------------------------------------------------------- XR session */
+let xrMode = null;
+const saved = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+
+async function detectXR() {
+  const supports = (mode) => navigator.xr?.isSessionSupported(mode).catch(() => false);
+  xrMode = await supports('immersive-ar') ? 'immersive-ar' : await supports('immersive-vr') ? 'immersive-vr' : null;
+  ui.enter.disabled = !xrMode;
+  ui.enter.textContent = xrMode === 'immersive-ar' ? 'Enter MR Desk'
+    : xrMode ? 'Enter VR Desk (no passthrough)'
+    : 'Open this page in the Quest browser to enter MR';
+}
+
+async function enterXR() {
+  ui.enter.disabled = true;
+  try {
+    const session = await navigator.xr.requestSession(xrMode, {
+      optionalFeatures: ['local-floor', 'hand-tracking', 'hit-test'],
+    });
+    hasFloor = session.enabledFeatures ? session.enabledFeatures.includes('local-floor') : true;
+    renderer.xr.setReferenceSpaceType(hasFloor ? 'local-floor' : 'local');
+    saved.pos.copy(camera.position);
+    saved.quat.copy(camera.quaternion);
+    session.addEventListener('end', leaveXR);
+    await renderer.xr.setSession(session);
+    // Holding the Meta button recentres the world: bring the desk along.
+    renderer.xr.getReferenceSpace().addEventListener('reset', () => { placePending = true; });
+    scene.background = xrMode === 'immersive-ar' ? null : PREVIEW_BG;
+    orbit.enabled = false;
+    placePending = true;
+  } catch (err) {
+    console.error(err);
+    say('Could not start the headset session. ' + err.message);
+    ui.enter.disabled = false;
+  }
+}
+
+function leaveXR() {
+  // Runs after three.js has finished restoring its own state.
+  setTimeout(() => {
+    scene.background = PREVIEW_BG;
+    desk.position.set(0, DESK_HEIGHT, -DESK_DISTANCE);
+    desk.rotation.y = 0;
+    dropAll();
+    goHome();
+    for (const h of hands) { h.pinching = h.trigger = false; h.cursor.visible = false; }
+    camera.position.copy(saved.pos);
+    camera.quaternion.copy(saved.quat);
+    orbit.enabled = true;
+    ui.explode.value = explodeTarget;
+    ui.enter.disabled = false;
+    resize();
+  });
+}
+
+/* ------------------------------------------------------- desktop controls */
+ui.enter.addEventListener('click', enterXR);
+ui.explode.addEventListener('input', () => setExplode(ui.explode.valueAsNumber));
+ui.model.addEventListener('change', () => show(models.findIndex((m) => m.file === ui.model.value)));
+ui.holo.addEventListener('change', () => setHologram(ui.holo.checked));
+$('reset').addEventListener('click', resetModel);
+$('reload').addEventListener('click', loadAll);
+
+// Mouse clicks on the 3D panel, so it can be tested without a headset.
+const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let dragTrack = false;
+function panelHit(e) {
+  mouse.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
+  raycaster.setFromCamera(mouse, camera);
+  const hit = raycaster.intersectObject(backing.mesh, false)[0];
+  return hit ? panel.worldToLocal(hit.point) : null;
+}
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  const p = panelHit(e);
+  if (!p) return;
+  const b = buttons.find((q) => Math.abs(p.x - q.x) < BTN_W / 2 && Math.abs(p.y - q.y) < BTN_H / 2);
+  if (b) { b.flash = 1; b.action(); }
+  else if (Math.abs(p.y - TRACK_Y) < 0.02) {
+    dragTrack = true;
+    orbit.enabled = false;
+    setExplode((p.x / TRACK_HALF + 1) / 2);
+  }
+});
+addEventListener('pointermove', (e) => {
+  if (!dragTrack) return;
+  const p = panelHit(e);
+  if (p) setExplode((p.x / TRACK_HALF + 1) / 2);
+});
+addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.enabled = true; } });
+
+/* Console access for debugging on PC or over chrome://inspect. */
+window.holoDesk = {
+  renderer, scene, camera, desk, panel, holder, hands, buttons, two,
+  get models() { return models; }, get current() { return current; },
+  get explode() { return explodeNow; }, setExplode, reload: loadAll,
+};
+
+navigator.xr?.addEventListener?.('devicechange', detectXR);
+detectXR();
+loadAll();
+</script>
+</body>
+</html>

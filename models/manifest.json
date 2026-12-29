@@ -1,0 +1,8 @@
+{
+  "models": [
+    {
+      "file": "sample-reactor.js",
+      "name": "Sample Reactor"
+    }
+  ]
+}
