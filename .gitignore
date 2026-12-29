@@ -1,2 +1,5 @@
 .claude/
 node_modules/
+.private/
+# Unencrypted or personal files never belong in the public repo
+models/private*

@@ -25,16 +25,36 @@ because every model is centred and fitted. For motion, set
 
 Models run as code on your page, so only add `.js` files you trust.
 
+## Private models
+
+Anything in `models/` is public. To keep a model private, encrypt it instead:
+
+1. Once, in a terminal: `node tools/lock-models.mjs --set-password`. Use at least four random words.
+2. Put `.glb` files in `.private/models/`, which git ignores, and run `node tools/lock-models.mjs`.
+3. Commit `models/locked/` and `models/manifest.json`, then push.
+
+On the headset, type the password under **Your models are locked** before entering MR. That browser
+remembers it until you press **Lock my models**.
+
+Files are encrypted with AES-256-GCM, names included. Anyone can download them and guess passwords
+offline, so a long password matters. Changing it re-encrypts everything, but Git history keeps the old copies.
+
+With Claude Code, open this folder and say "sync my models" to import your Claude 3D Builds designs. `CLAUDE.md` has the steps.
+
 ## Controls in the headset
 
 | Gesture | Result |
 | --- | --- |
-| Pinch near the model with one hand | Move and rotate |
-| Pinch with both hands | Scale from 0.2x to 4x, and move |
-| Both hands with **Explode Mode** on | Spread to explode, close to assemble |
-| Poke the panel | Slider and buttons |
+| Pinch or close one hand on the model | Move and rotate |
+| Pinch with both hands, spread or close | Zoom from 0.2x to 4x, and move |
+| Two open palms facing each other around the model, spread or close | Explode or assemble |
+| Poke a panel button | Next Model, Reset, Recenter, Reload Models |
 
-**Recenter** brings the desk in front of you. Touch controllers also work: the trigger is the pinch.
+The base ring brightens when a hand can grab, turns amber while you hold or zoom, and pink while you explode.
+
+Touch controllers also work: the trigger is the pinch, and squeezing both grips is the open palms.
+
+To tune the feel, edit the constants under "Hand feel" at the top of `index.html`.
 
 ## Run locally
 
