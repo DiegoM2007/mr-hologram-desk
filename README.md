@@ -45,17 +45,12 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 
 | Gesture | Result |
 | --- | --- |
-| Pinch or close one hand on the model | Move and rotate |
-| Pinch with both hands, spread or close | Zoom from 0.2x to 4x, and move |
-| Two open palms facing each other around the model, spread or close | Explode or assemble |
-| Poke a model's name on the panel | Switch to that model without leaving AR |
-| Poke a panel button | Next Model, Reset, Recenter, Reload Models |
+| Pinch near the model with one hand | Move and rotate |
+| Pinch with both hands | Scale from 0.2x to 4x, and move |
+| Both hands with **Explode Mode** on | Spread to explode, close to assemble |
+| Poke the panel | Explode slider, buttons, and a list of models to switch between |
 
-The base ring brightens when a hand can grab, turns amber while you hold or zoom, and pink while you explode.
-
-Touch controllers also work: the trigger is the pinch, and squeezing both grips is the open palms.
-
-To tune the feel, edit the constants under "Hand feel" at the top of `index.html`.
+**Recenter** brings the desk in front of you. Touch controllers also work: the trigger is the pinch.
 
 ## Run locally
 

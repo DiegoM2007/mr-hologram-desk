@@ -111,19 +111,11 @@ const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
 const DESK_DISTANCE = 0.7;      // in front of the user (m)
 const MODEL_RADIUS = 0.225;     // = a 0.45 m wide bounding sphere
 const SCALE_MIN = 0.2, SCALE_MAX = 4;
-/* Hand feel: tune these if a gesture is too eager or too stubborn. */
-const PINCH_ON = 0.028;         // tips closer than this start a pinch (the Quest's own pinch also counts)
-const PINCH_OFF = 0.055;        // tips must separate past this to let go...
-const PINCH_FORCE_OFF = 0.09;   // ...and past this it lets go whatever the Quest reports
-const RELEASE_TIME = 0.1;       // seconds a hand must stay open before it lets go
-const TRACKING_GRACE = 0.5;     // seconds a grab survives lost tracking
-const GRAB_MARGIN = 0.15;       // how far outside the model a grab still counts (m)
-const LATE_GRAB = 0.3;          // seconds a closing hand has to reach the model
-const FIST_ON = 1.25, FIST_OFF = 1.45;  // finger reach / knuckle reach when curled
-const FLAT_ON = 1.6, FLAT_OFF = 1.42;   // the same ratio when extended
-const FACING_ON = 0.55, FACING_OFF = 0.2;  // how squarely the palms face each other (1 = exactly)
-const OPEN_HOLD = 0.25;         // seconds two open palms must be held before exploding
-const EXPLODE_TRAVEL = 0.35;    // palm spread for a full 0 -> 1 explode (m)
+const PINCH_ON = 0.018;         // tips closer than this start a pinch...
+const PINCH_OFF = 0.036;        // ...and must separate past this to end it
+const TRACKING_GRACE = 0.2;     // seconds a pinch survives lost tracking
+const GRAB_MARGIN = 0.08;       // how far outside the model a grab still counts (m)
+const EXPLODE_TRAVEL = 0.35;    // two-hand spread for a full 0 -> 1 explode (m)
 const MAX_HOLO_PARTS = 150;     // skip the accent on very heavy models
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/';
 
@@ -235,12 +227,13 @@ ring.position.y = -0.27;
 desk.add(ring);
 
 /* ----------------------------------------------------------- pokeable panel */
-const PANEL_W = 0.38, PANEL_H = 0.22;
+const PANEL_W = 0.38, PANEL_H = 0.288;
+const TRACK_HALF = 0.14, TRACK_Y = 0.083;
 const BTN_W = 0.085, BTN_H = 0.038;
 const ROW_W = 0.176, ROW_H = 0.032, ROWS = 6;   // model list: two columns, three rows
 const PRESS_Z = 0.006, REARM_Z = 0.02;
 const panel = new THREE.Group();
-panel.position.set(0, -0.303, 0.338);
+panel.position.set(0, -0.304, 0.339);
 panel.rotation.x = -Math.PI / 4;
 desk.add(panel);
 
@@ -272,10 +265,6 @@ const backing = canvasPlane(PANEL_W, PANEL_H, (ctx, w, h) => {
   ctx.beginPath(); ctx.roundRect(3, 3, w - 6, h - 6, 36);
   ctx.fillStyle = 'rgba(5,22,31,0.82)'; ctx.fill();
   ctx.strokeStyle = 'rgba(95,227,255,0.55)'; ctx.lineWidth = 3; ctx.stroke();
-  const hint = 'Pinch: move  ·  Two pinches: zoom  ·  Two open palms: explode';
-  ctx.fillStyle = '#93c3d2'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  fitText(ctx, hint, w - 90, 36, 500);
-  ctx.fillText(hint, w / 2, h * 0.209);
 });
 backing.redraw();
 backing.mesh.renderOrder = 1;
@@ -286,15 +275,23 @@ const readout = canvasPlane(PANEL_W - 0.03, 0.024, (ctx, w, h, text) => {
   fitText(ctx, text, w, 40, 500);
   ctx.fillText(text, w / 2, h / 2);
 });
-readout.mesh.position.set(0, 0.089, 0.001);
+readout.mesh.position.set(0, 0.121, 0.001);
 readout.mesh.renderOrder = 2;
 panel.add(readout.mesh);
 
 const basic = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
 
+const track = new THREE.Mesh(new THREE.BoxGeometry(TRACK_HALF * 2, 0.005, 0.002), basic(0x2b6577));
+track.position.set(0, TRACK_Y, 0.002);
+const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.005, 0.003), basic(0x5fe3ff));
+fill.position.set(0, TRACK_Y, 0.002);
+const knob = new THREE.Mesh(new THREE.SphereGeometry(0.011, 20, 14), basic(0xd9f9ff));
+knob.position.set(-TRACK_HALF, TRACK_Y, 0.004);
+panel.add(track, fill, knob);
+
 const buttons = [];
-function addButton(label, x, y, w, h, action) {
-  const button = { label, on: false, x, y, w, h, action, hover: false, flash: 0 };
+function addButton(label, x, y, w, h, action, isOn = null) {
+  const button = { label, on: false, x, y, w, h, action, isOn, hover: false, flash: 0 };
   const b = canvasPlane(w, h, (ctx, cw, ch) => {
     ctx.beginPath(); ctx.roundRect(3, 3, cw - 6, ch - 6, 18);
     ctx.fillStyle = button.on ? 'rgb(150,88,14)' : 'rgb(28,84,102)'; ctx.fill();
@@ -326,7 +323,7 @@ let targetScale = 1;
 let models = [];
 let current = null;
 let explodeTarget = 0, explodeNow = 0;
-let hologram = true, loading = false;
+let explodeMode = false, hologram = true, loading = false;
 
 function say(text) {
   ui.status.textContent = text;
@@ -349,7 +346,9 @@ function resetModel() {
 function describe() {
   if (!current) return;
   const n = current.parts.length;
-  say(`${current.name}  ·  ${n} part${n === 1 ? ' (nothing to explode)' : 's'}  ·  ${models.indexOf(current) + 1}/${models.length}`);
+  say(explodeMode
+    ? 'Explode Mode: pinch with both hands and spread'
+    : `${current.name}  ·  ${n} part${n === 1 ? ' (nothing to explode)' : 's'}  ·  ${models.indexOf(current) + 1}/${models.length}`);
 }
 function show(index) {
   if (!models.length) return;
@@ -371,16 +370,23 @@ function setHologram(on) {
   applyHologram();
 }
 
-const column = (i) => (i - 1.5) * (BTN_W + 0.006);
-addButton('Next Model', column(0), 0.028, BTN_W, BTN_H, nextModel);
-addButton('Reset', column(1), 0.028, BTN_W, BTN_H, resetModel);
-addButton('Recenter', column(2), 0.028, BTN_W, BTN_H, () => { placePending = true; });
-addButton('Reload Models', column(3), 0.028, BTN_W, BTN_H, () => loadAll());
+const controls = [
+  ['Assemble', () => setExplode(0)],
+  ['Explode', () => setExplode(1)],
+  ['Reset', resetModel],
+  ['Next Model', nextModel],
+  ['Explode Mode', () => { explodeMode = !explodeMode; dropAll(); describe(); }, () => explodeMode],
+  ['Hologram', () => setHologram(!hologram), () => hologram],
+  ['Recenter', () => { placePending = true; }],
+  ['Reload Models', () => loadAll()],
+];
+controls.forEach(([label, action, isOn], i) =>
+  addButton(label, (i % 4 - 1.5) * (BTN_W + 0.006), 0.036 - Math.floor(i / 4) * (BTN_H + 0.006), BTN_W, BTN_H, action, isOn));
 
 /* The model list. With more models than rows, the last row turns the page. */
 let page = 0;
 const rows = Array.from({ length: ROWS }, (_, i) =>
-  addButton('', (i % 2 - 0.5) * (ROW_W + 0.006), -0.012 - Math.floor(i / 2) * (ROW_H + 0.004), ROW_W, ROW_H, () => pickRow(i)));
+  addButton('', (i % 2 - 0.5) * (ROW_W + 0.006), -0.048 - Math.floor(i / 2) * (ROW_H + 0.004), ROW_W, ROW_H, () => pickRow(i)));
 const perPage = () => (models.length > ROWS ? ROWS - 1 : ROWS);
 function pickRow(i) {
   if (i === perPage()) {
@@ -694,49 +700,35 @@ function makeHand(index) {
   const h = {
     joints: renderer.xr.getHand(index), ray: renderer.xr.getController(index),
     isHand: false, connected: false, trigger: false,
-    tracked: false, lost: 0, regained: false,
-    pinching: false, open: 0, held: 0, grabbing: false,      // `pinching` = the hand is holding (pinch or fist)
-    fist: false, fistAge: 1, flat: false, squeeze: false,
-    pos: new THREE.Vector3(),                                // where a grab reaches the model
-    anchor: new THREE.Vector3(),                             // steady knuckle point that moves the model
-    palm: new THREE.Vector3(), normal: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
-    local: new THREE.Vector3(), prevZ: -1, armed: false, onPanel: false,
+    tracked: false, lost: 0, pinching: false, grabbing: false,
+    pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
+    local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
     cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
   };
   h.joints.add(handFactory.createHandModel(h.joints, 'mesh'));
   h.cursor.visible = false;
   scene.add(h.joints, h.ray, h.cursor);
-  // Touch controllers work too: trigger = pinch, grip = open palm. For hands, `select` is the Quest's own pinch.
-  h.ray.addEventListener('connected', (e) => { h.connected = true; h.isHand = !!e.data.hand; h.trigger = h.squeeze = false; });
-  h.ray.addEventListener('disconnected', () => { h.connected = h.trigger = h.squeeze = false; });
+  // Touch controllers work too: the trigger is the pinch.
+  h.ray.addEventListener('connected', (e) => { h.connected = true; h.isHand = !!e.data.hand; h.trigger = false; });
+  h.ray.addEventListener('disconnected', () => { h.connected = h.trigger = false; });
   h.ray.addEventListener('selectstart', () => { h.trigger = true; });
   h.ray.addEventListener('selectend', () => { h.trigger = false; });
-  h.ray.addEventListener('squeezestart', () => { h.squeeze = true; });
-  h.ray.addEventListener('squeezeend', () => { h.squeeze = false; });
   return h;
 }
 const hands = [makeHand(0), makeHand(1)];
 
 /* Scratch objects: nothing below this line allocates per frame. */
 const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quaternion();
-const two = { active: false, distance: 0, scale: 1, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
-const palms = { active: false, hold: 0, lost: 0, distance: 0, explode: 0 };
+const two = { active: false, distance: 0, scale: 1, explode: 0, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
 
 function dropAll() {
-  two.active = palms.active = false;
-  palms.hold = 0;
+  two.active = false;
   hands[0].grabbing = hands[1].grabbing = false;
 }
 
-/** Fingertip reach divided by knuckle reach, from the wrist: about 2 when straight, about 1 when curled. */
-function reach(joints, tip, knuckle) {
-  const w = joints.wrist.position;
-  return joints[tip].position.distanceTo(w) / Math.max(joints[knuckle].position.distanceTo(w), 0.01);
-}
-
 function readHand(h, dt) {
-  let gap = 1;
+  let gap = 0;
   h.tracked = false;
   if (h.connected && h.isHand) {
     const j = h.joints.joints, thumb = j['thumb-tip'], index = j['index-finger-tip'], wrist = j.wrist;
@@ -746,18 +738,6 @@ function readHand(h, dt) {
       h.pos.addVectors(thumb.position, index.position).multiplyScalar(0.5);
       h.quat.copy(wrist.quaternion);
       h.tip.copy(index.position);
-      // The knuckle stays put while fingers open and close, so grabbing and letting go never nudges the model.
-      h.anchor.copy(j['index-finger-phalanx-proximal'].position);
-      h.palm.addVectors(wrist.position, j['middle-finger-phalanx-proximal'].position).multiplyScalar(0.5);
-      h.normal.set(0, -1, 0).applyQuaternion(h.quat);
-      const a = reach(j, 'index-finger-tip', 'index-finger-phalanx-proximal');
-      const b = reach(j, 'middle-finger-tip', 'middle-finger-phalanx-proximal');
-      const c = reach(j, 'ring-finger-tip', 'ring-finger-phalanx-proximal');
-      const d = reach(j, 'pinky-finger-tip', 'pinky-finger-phalanx-proximal');
-      const wasFist = h.fist;
-      h.fist = Math.max(a, b, c, d) < (wasFist ? FIST_OFF : FIST_ON);
-      h.fistAge = h.fist && wasFist ? h.fistAge + dt : 0;
-      h.flat = Math.min(a, b, c, d) > (h.flat ? FLAT_OFF : FLAT_ON);
     }
   } else if (h.connected && h.ray.visible) {
     h.tracked = true;
@@ -765,47 +745,42 @@ function readHand(h, dt) {
     h.quat.copy(h.ray.quaternion);
     h.tip.set(0, 0, -0.06).applyQuaternion(h.quat).add(h.ray.position);
     h.pos.copy(h.tip);
-    h.anchor.copy(h.tip);
-    h.palm.copy(h.ray.position);
-    h.fist = false;
-    h.flat = h.squeeze;
   }
   h.cursor.visible = h.tracked && !h.isHand;
   if (h.cursor.visible) h.cursor.position.copy(h.tip);
 
-  h.regained = false;
   if (!h.tracked) {
     h.lost += dt;
-    h.armed = h.onPanel = false;
+    h.armed = h.sliding = h.onPanel = false;
     h.prevZ = -1;
-    if (h.lost > TRACKING_GRACE) h.pinching = h.grabbing = h.trigger = h.fist = h.flat = false;
+    if (h.lost > TRACKING_GRACE) h.pinching = false;
     return;
   }
-  h.regained = h.lost > 0.08;
   h.lost = 0;
   poke(h);
-
-  if (h.pinching) {
-    h.held += dt;
-    const holding = h.fist || gap < PINCH_OFF || (h.trigger && gap < PINCH_FORCE_OFF);
-    h.open = holding ? 0 : h.open + dt;
-    if (h.open > RELEASE_TIME) h.pinching = false;
-  } else if (!h.onPanel) {
-    const pinched = gap < PINCH_ON || (h.trigger && gap < PINCH_FORCE_OFF);
-    // A fist only counts if it closes on the model, so resting hands are ignored.
-    const grabbed = h.fist && h.fistAge < LATE_GRAB && nearModel(h.palm);
-    if (pinched || grabbed) { h.pinching = true; h.held = h.open = 0; }
-  }
+  // Hysteresis: inside the PINCH_ON..PINCH_OFF band the previous state is kept.
+  if (h.pinching) h.pinching = gap < PINCH_OFF;
+  else h.pinching = gap < PINCH_ON && !h.onPanel;
 }
 
 function poke(h) {
   const p = panel.worldToLocal(h.local.copy(h.tip));
-  h.onPanel = Math.abs(p.x) < PANEL_W / 2 && Math.abs(p.y) < PANEL_H / 2 && p.z < 0.05 && p.z > -0.05;
-  if (h.pinching) { h.armed = false; h.prevZ = p.z; return; }
+  const inside = Math.abs(p.x) < PANEL_W / 2 && Math.abs(p.y) < PANEL_H / 2;
+  h.onPanel = inside && p.z < 0.05 && p.z > -0.05;
+  if (h.pinching) { h.armed = h.sliding = false; h.prevZ = p.z; return; }
 
+  if (h.sliding) {
+    if (p.z > REARM_Z || p.z < -0.06 || Math.abs(p.y - TRACK_Y) > 0.05) h.sliding = false;
+    else setExplode((p.x / TRACK_HALF + 1) / 2);
+    h.prevZ = p.z;
+    return;
+  }
   if (p.z > REARM_Z) h.armed = true;
   const pressed = h.armed && h.prevZ > PRESS_Z && p.z <= PRESS_Z;
-  if (pressed) h.armed = false;
+  if (pressed) {
+    h.armed = false;
+    if (Math.abs(p.y - TRACK_Y) < 0.017 && Math.abs(p.x) < TRACK_HALF + 0.015) h.sliding = true;
+  }
   if (h.onPanel) {
     for (let i = 0; i < buttons.length; i++) {
       const b = buttons[i];
@@ -818,116 +793,65 @@ function poke(h) {
   h.prevZ = p.z;
 }
 
-function nearModel(point) {
+function nearModel(h) {
   if (!current) return false;
   const r = THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x;
-  return point.distanceTo(holder.position) < r + GRAB_MARGIN;
+  return h.pos.distanceTo(holder.position) < r + GRAB_MARGIN;
 }
 
 function startGrab(h) {
   h.grabbing = true;
   _q.copy(h.quat).invert();
-  h.grabOffset.copy(holder.position).sub(h.anchor).applyQuaternion(_q);
+  h.grabOffset.copy(holder.position).sub(h.pos).applyQuaternion(_q);
   h.grabQuat.copy(_q).multiply(holder.quaternion);
   targetScale = holder.scale.x;
 }
 
 function updateGestures(dt) {
   const a = hands[0], b = hands[1];
+  const hadA = a.pinching, hadB = b.pinching;
   readHand(a, dt);
   readHand(b, dt);
-  if (updatePalms(a, b, dt)) { setGesture('explode'); return; }
 
   if (a.pinching && b.pinching) {
-    setGesture('zoom');
     if (!a.tracked || !b.tracked) return;   // brief dropout: hold still
-    const distance = Math.max(a.anchor.distanceTo(b.anchor), 0.04);
-    _mid.addVectors(a.anchor, b.anchor).multiplyScalar(0.5);
-    if (!two.active || a.regained || b.regained) {
+    const distance = Math.max(a.pos.distanceTo(b.pos), 0.04);
+    _mid.addVectors(a.pos, b.pos).multiplyScalar(0.5);
+    if (!two.active) {
       two.active = true;
       a.grabbing = b.grabbing = false;
       two.distance = distance;
       two.scale = holder.scale.x;
+      two.explode = explodeTarget;
       two.mid.copy(_mid);
       two.pos.copy(holder.position);
+      targetPos.copy(holder.position);
       targetQuat.copy(holder.quaternion);
     }
-    targetScale = THREE.MathUtils.clamp(two.scale * distance / two.distance, SCALE_MIN, SCALE_MAX);
-    // Scale about the point between the hands, and follow it as it moves.
-    targetPos.copy(two.pos).sub(two.mid).multiplyScalar(targetScale / two.scale).add(_mid);
+    if (explodeMode) {
+      setExplode(two.explode + (distance - two.distance) / EXPLODE_TRAVEL);
+    } else {
+      targetScale = THREE.MathUtils.clamp(two.scale * distance / two.distance, SCALE_MIN, SCALE_MAX);
+      // Scale about the point between the hands, and follow it as it moves.
+      targetPos.copy(two.pos).sub(two.mid).multiplyScalar(targetScale / two.scale).add(_mid);
+    }
     return;
   }
 
   const wasTwo = two.active;
   two.active = false;
-  updateGrab(a, wasTwo);
-  updateGrab(b, wasTwo);
-  setGesture(a.grabbing || b.grabbing ? 'hold'
-    : (a.tracked && nearModel(a.pos)) || (b.tracked && nearModel(b.pos)) ? 'reach' : 'idle');
+  updateGrab(a, (wasTwo && !explodeMode) || !hadA);
+  updateGrab(b, (wasTwo && !explodeMode) || !hadB);
 }
 
-// A grab begins as the hand closes (or just after), or when one hand lets go of a two-hand zoom.
-function updateGrab(h, wasTwo) {
+// A grab only begins on a fresh pinch, or when one hand lets go of a two-hand pinch.
+function updateGrab(h, mayStart) {
   if (!h.pinching) { h.grabbing = false; return; }
-  if (!h.tracked) return;   // brief dropout: hold still
-  if (h.grabbing) {
-    if (h.regained) startGrab(h);   // carry on from here instead of jumping
-  } else if ((wasTwo || h.held < LATE_GRAB) && (nearModel(h.pos) || nearModel(h.palm))) startGrab(h);
+  if (!h.tracked) return;
+  if (!h.grabbing && mayStart && nearModel(h)) startGrab(h);
   if (!h.grabbing) return;
-  targetPos.copy(h.grabOffset).applyQuaternion(h.quat).add(h.anchor);
+  targetPos.copy(h.grabOffset).applyQuaternion(h.quat).add(h.pos);
   targetQuat.copy(h.quat).multiply(h.grabQuat);
-}
-
-/** Two open palms facing each other around the model: spread to explode, close to assemble. */
-function updatePalms(a, b, dt) {
-  const both = a.tracked && b.tracked && !a.pinching && !b.pinching && a.flat && b.flat;
-  let ok = false, distance = 0;
-  if (both) {
-    _v.subVectors(b.palm, a.palm);
-    distance = _v.length();
-    _v.divideScalar(Math.max(distance, 0.001));
-    const need = palms.active ? FACING_OFF : FACING_ON;
-    const facing = (!a.isHand || a.normal.dot(_v) > need) && (!b.isHand || b.normal.dot(_v) < -need);
-    _mid.addVectors(a.palm, b.palm).multiplyScalar(0.5);
-    ok = facing && distance > 0.05 && nearModel(_mid) && (palms.active || (!a.onPanel && !b.onPanel));
-  }
-  if (!palms.active) {
-    palms.hold = ok ? palms.hold + dt : 0;
-    if (palms.hold < OPEN_HOLD) return false;
-    palms.active = true;
-    palms.lost = 0;
-    palms.distance = distance;
-    palms.explode = explodeTarget;
-    two.active = a.grabbing = b.grabbing = false;
-    return true;
-  }
-  if (!ok) {
-    palms.lost += dt;
-    // Dropped tracking gets a longer pause than a hand that clearly closed or turned.
-    if (palms.lost > (a.tracked && b.tracked ? RELEASE_TIME : TRACKING_GRACE)) { palms.active = false; palms.hold = 0; }
-    return palms.active;
-  }
-  if (palms.lost > 0) { palms.lost = 0; palms.distance = distance; palms.explode = explodeTarget; }
-  const amount = palms.explode + (distance - palms.distance) / EXPLODE_TRAVEL;
-  setExplode(amount);
-  // Past either end, re-anchor so reversing direction responds at once.
-  if (amount < 0 || amount > 1) { palms.distance = distance; palms.explode = explodeTarget; }
-  return true;
-}
-
-/* Feedback: the base ring and model outline show what the hands are doing. */
-const GLOWS = {
-  idle: new THREE.Color(0x49d6ff), reach: new THREE.Color(0xc4f7ff), hold: new THREE.Color(0xffb040),
-  zoom: new THREE.Color(0xffb040), explode: new THREE.Color(0xff7ad9),
-};
-const GESTURE_TEXT = { hold: 'Holding', zoom: 'Zooming', explode: 'Exploding: spread or close your palms' };
-let gesture = 'idle';
-function setGesture(name) {
-  if (name === gesture) return;
-  const hadText = GESTURE_TEXT[gesture];
-  gesture = name;
-  if (GESTURE_TEXT[name]) readout.redraw(GESTURE_TEXT[name]);
-  else if (hadText) readout.redraw(ui.status.textContent);
 }
 
 /* --------------------------------------------------------------- placement */
@@ -950,7 +874,7 @@ function placeDesk(frame) {
 }
 
 /* -------------------------------------------------------------- frame loop */
-const HOVER = 0xffffff, IDLE = 0xd3e4e9;
+const HOVER = 0xffffff, IDLE = 0xd3e4e9, ACTIVE = 0xffc45c;
 let last = 0;
 
 renderer.setAnimationLoop((now, frame) => {
@@ -971,7 +895,7 @@ renderer.setAnimationLoop((now, frame) => {
     b.flash = Math.max(0, b.flash - dt * 5);
     b.mesh.position.z = 0.003 - b.flash * 0.0015;
     b.mesh.scale.setScalar(1 - b.flash * 0.07);
-    b.mesh.material.color.setHex(b.hover ? HOVER : IDLE);
+    b.mesh.material.color.setHex(b.isOn && b.isOn() ? ACTIVE : b.hover ? HOVER : IDLE);
   }
 
   const ease = 1 - Math.exp(-18 * dt);
@@ -987,10 +911,9 @@ renderer.setAnimationLoop((now, frame) => {
     }
     if (current.update) current.update(now / 1000, dt);
   }
-  const glow = GLOWS[gesture], fade = 1 - Math.exp(-12 * dt);
-  ring.material.uniforms.color.value.lerp(glow, fade);
-  fresnelMaterial.uniforms.color.value.lerp(glow, fade);
-  edgeMaterial.color.lerp(glow, fade);
+  knob.position.x = (explodeNow * 2 - 1) * TRACK_HALF;
+  fill.scale.x = Math.max(explodeNow * TRACK_HALF * 2, 0.0001);
+  fill.position.x = (explodeNow - 1) * TRACK_HALF;
 
   renderer.render(scene, camera);
 });
@@ -1047,9 +970,8 @@ function leaveXR() {
     desk.position.set(0, DESK_HEIGHT, -DESK_DISTANCE);
     desk.rotation.y = 0;
     dropAll();
-    setGesture('idle');
     goHome();
-    for (const h of hands) { h.pinching = h.trigger = h.squeeze = h.flat = h.fist = false; h.cursor.visible = false; }
+    for (const h of hands) { h.pinching = h.trigger = false; h.cursor.visible = false; }
     camera.position.copy(saved.pos);
     camera.quaternion.copy(saved.quat);
     orbit.enabled = true;
@@ -1068,6 +990,7 @@ $('reset').addEventListener('click', resetModel);
 $('reload').addEventListener('click', loadAll);
 
 // Mouse clicks on the 3D panel, so it can be tested without a headset.
+let dragTrack = false;
 const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
 function panelHit(e) {
   mouse.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
@@ -1080,12 +1003,22 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   if (!p) return;
   const b = buttons.find((q) => hits(q, p));
   if (b) { b.flash = 1; b.action(); }
+  else if (Math.abs(p.y - TRACK_Y) < 0.02) {
+    dragTrack = true;
+    orbit.enabled = false;
+    setExplode((p.x / TRACK_HALF + 1) / 2);
+  }
 });
+addEventListener('pointermove', (e) => {
+  if (!dragTrack) return;
+  const p = panelHit(e);
+  if (p) setExplode((p.x / TRACK_HALF + 1) / 2);
+});
+addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.enabled = true; } });
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, holder, hands, buttons, two, palms,
-  get gesture() { return gesture; },
+  renderer, scene, camera, desk, panel, holder, hands, buttons, two,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll,
 };
