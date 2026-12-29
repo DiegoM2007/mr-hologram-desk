@@ -17,6 +17,10 @@
       "name": "Sample Reactor"
     },
     {
+      "file": "suzuki-gsx400s-1986.glb",
+      "name": "Suzuki GSX400S (1986)"
+    },
+    {
       "file": "thinkpad-dock.glb",
       "name": "ThinkPad T14s under-desk clamp dock"
     }
