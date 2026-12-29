@@ -138,6 +138,9 @@ const PINCH_ON = 0.018;         // tips closer than this start a pinch...
 const PINCH_OFF = 0.036;        // ...and must separate past this to end it
 const TRACKING_GRACE = 0.2;     // seconds a pinch survives lost tracking
 const GRAB_MARGIN = 0.08;       // how far outside the model a grab still counts (m)
+const TWO_HAND_MARGIN = 0.25;   // both pinches must begin this close to the model (m)
+const TWO_HAND_RELEASE = 0.1;   // seconds a hand must stay open to end a two-hand gesture
+const TWO_HAND_GRACE = 0.5;     // seconds a two-hand gesture survives lost tracking
 const EXPLODE_TRAVEL = 0.35;    // two-hand spread for a full 0 -> 1 explode (m)
 const MAX_HOLO_PARTS = 150;     // skip the accent on very heavy models
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/';
@@ -963,7 +966,7 @@ function makeHand(index) {
   const h = {
     joints: renderer.xr.getHand(index), ray: renderer.xr.getController(index),
     isHand: false, connected: false, trigger: false,
-    tracked: false, lost: 0, pinching: false, grabbing: false,
+    tracked: false, lost: 0, pinching: false, grabbing: false, open: 0, near: false,
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
@@ -1016,14 +1019,18 @@ function readHand(h, dt) {
     h.lost += dt;
     h.armed = h.sliding = h.onPanel = false;
     h.prevZ = -1;
-    if (h.lost > TRACKING_GRACE) h.pinching = false;
+    if (h.lost > (two.active ? TWO_HAND_GRACE : TRACKING_GRACE)) h.pinching = false;
     return;
   }
   h.lost = 0;
   poke(h);
   // Hysteresis: inside the PINCH_ON..PINCH_OFF band the previous state is kept.
-  if (h.pinching) h.pinching = gap < PINCH_OFF;
-  else h.pinching = gap < PINCH_ON && !h.onPanel;
+  if (h.pinching) {
+    // A two-hand gesture also rides out a brief flicker.
+    h.open = gap < PINCH_OFF ? 0 : h.open + dt;
+    h.pinching = h.open === 0 || (two.active && h.open < TWO_HAND_RELEASE);
+  }
+  else { h.pinching = gap < PINCH_ON && !h.onPanel; h.open = 0; }
 }
 
 function poke(h) {
@@ -1056,10 +1063,10 @@ function poke(h) {
   h.prevZ = p.z;
 }
 
-function nearModel(h) {
+function nearModel(h, margin = GRAB_MARGIN) {
   if (!current) return false;
   const r = THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x;
-  return h.pos.distanceTo(holder.position) < r + GRAB_MARGIN;
+  return h.pos.distanceTo(holder.position) < r + margin;
 }
 
 function startGrab(h) {
@@ -1076,8 +1083,11 @@ function updateGestures(dt) {
   readHand(a, dt);
   readHand(b, dt);
 
-  if (a.pinching && b.pinching) {
-    if (!a.tracked || !b.tracked) return;   // brief dropout: hold still
+  // A relaxed hand can look like a pinch, so both must have closed near the model.
+  if (a.pinching && !hadA) a.near = nearModel(a, TWO_HAND_MARGIN);
+  if (b.pinching && !hadB) b.near = nearModel(b, TWO_HAND_MARGIN);
+  if (a.pinching && b.pinching && (two.active || (a.near && b.near))) {
+    if (!a.tracked || !b.tracked || a.open || b.open) return;   // brief dropout, or letting go: hold still
     const distance = Math.max(a.pos.distanceTo(b.pos), 0.04);
     _mid.addVectors(a.pos, b.pos).multiplyScalar(0.5);
     if (!two.active) {
@@ -1091,23 +1101,26 @@ function updateGestures(dt) {
       targetPos.copy(holder.position);
       targetQuat.copy(holder.quaternion);
     }
+    // Past a limit the starting distance follows the hands, so turning back responds at once.
     if (explodeMode) {
-      setExplode(two.explode + (distance - two.distance) / EXPLODE_TRAVEL);
+      const wanted = two.explode + (distance - two.distance) / EXPLODE_TRAVEL;
+      setExplode(wanted);
+      two.distance += (wanted - explodeTarget) * EXPLODE_TRAVEL;
     } else {
       targetScale = THREE.MathUtils.clamp(two.scale * distance / two.distance, SCALE_MIN, SCALE_MAX);
-      // Scale about the point between the hands, and follow it as it moves.
-      targetPos.copy(two.pos).sub(two.mid).multiplyScalar(targetScale / two.scale).add(_mid);
+      two.distance = two.scale * distance / targetScale;
+      // Scale about the model's own centre, and move it only when both hands move.
+      targetPos.copy(two.pos).sub(two.mid).add(_mid);
     }
     return;
   }
 
-  const wasTwo = two.active;
   two.active = false;
-  updateGrab(a, (wasTwo && !explodeMode) || !hadA);
-  updateGrab(b, (wasTwo && !explodeMode) || !hadB);
+  updateGrab(a, !hadA);
+  updateGrab(b, !hadB);
 }
 
-// A grab only begins on a fresh pinch, or when one hand lets go of a two-hand pinch.
+// A grab only begins on a fresh pinch, so the hand that lets go last never jerks the model.
 function updateGrab(h, mayStart) {
   if (!h.pinching) { h.grabbing = false; return; }
   if (!h.tracked) return;
@@ -1171,7 +1184,7 @@ renderer.setAnimationLoop((now, frame) => {
 
   if (current) {
     if (explodeNow !== explodeTarget) {
-      explodeNow = THREE.MathUtils.lerp(explodeNow, explodeTarget, 1 - Math.exp(-8 * dt));
+      explodeNow = THREE.MathUtils.lerp(explodeNow, explodeTarget, 1 - Math.exp((two.active ? -18 : -8) * dt));
       if (Math.abs(explodeNow - explodeTarget) < 0.0005) explodeNow = explodeTarget;
       applyExplode(explodeNow);
     }
