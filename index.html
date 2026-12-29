@@ -23,50 +23,57 @@
 <title>MR Hologram Desk</title>
 <link rel="icon" href="data:,">
 <style>
-  :root { color-scheme: dark; --cyan: #5fe3ff; --line: #21495a; --bg: #061017; }
+  :root { color-scheme: dark; --glass: rgb(44 45 51 / .72); --line: rgb(255 255 255 / .16); --soft: rgb(255 255 255 / .12); --quiet: #c9c9d0; }
   * { box-sizing: border-box; }
-  body { margin: 0; overflow: hidden; background: var(--bg); color: #d9f4fb; font: 15px/1.45 system-ui, sans-serif; }
+  body { margin: 0; overflow: hidden; background: #1a1b1f; color: #fff; font: 16px/1.45 system-ui, sans-serif; }
   canvas { position: fixed; inset: 0; display: block; }
-  header { position: fixed; left: 24px; top: 20px; max-width: 340px; pointer-events: none; }
-  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 650; }
-  header p { margin: 0; color: #93b8c4; }
-  #enter {
-    position: fixed; left: 24px; top: 118px; max-width: 340px;
-    min-height: 64px; padding: 0 36px; border: 0; border-radius: 12px;
-    background: var(--cyan); color: #03222c; font: 650 21px system-ui, sans-serif; cursor: pointer;
+  #card {
+    position: fixed; z-index: 1; left: 28px; top: 50%; transform: translateY(-50%); width: 380px;
+    max-height: calc(100dvh - 40px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .3) transparent; padding: 28px; display: grid; gap: 18px;
+    background: var(--glass); border: 1px solid var(--line); border-top-color: rgb(255 255 255 / .42); border-radius: 32px;
+    -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
   }
-  #enter:hover { background: #9beeff; }
-  #enter:disabled { background: #17303b; color: #93b8c4; font-size: 16px; cursor: default; }
-  #tools {
-    position: fixed; right: 20px; top: 20px; width: 250px; padding: 14px;
-    max-height: calc(100vh - 40px); overflow-y: auto;
-    display: grid; gap: 12px; background: #0a1a23ee; border: 1px solid var(--line); border-radius: 12px;
+  h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; font-weight: 650; letter-spacing: -.01em; }
+  p { margin: 0; overflow-wrap: anywhere; }
+  #hint, #status { color: var(--quiet); }
+  #status { font-size: 14px; }
+  button, select, summary { min-height: 48px; font: inherit; color: inherit; cursor: pointer; }
+  button, select, input[type=password], input[type=text] { width: 100%; padding: 0 18px; border: 0; border-radius: 24px; }
+  button, select { background: var(--soft); font-weight: 550; }
+  button:hover, select:hover { background: rgb(255 255 255 / .2); }
+  option { background: #2c2d33; }
+  input[type=password], input[type=text] { min-height: 48px; background: rgb(0 0 0 / .32); color: inherit; font: inherit; }
+  ::placeholder { color: #b4b4bc; opacity: 1; }
+  #enter { min-height: 68px; border-radius: 34px; background: #f6f6f8; color: #1c1c1e; font-size: 21px; font-weight: 650; }
+  #enter:hover { background: #fff; }
+  #enter:active { transform: scale(.98); }
+  #enter:disabled { background: var(--soft); color: var(--quiet); font-size: 17px; cursor: default; transform: none; }
+  form, .fold { display: grid; gap: 12px; }
+  label { display: grid; gap: 6px; }
+  label.check { display: flex; justify-content: space-between; align-items: center; min-height: 44px; cursor: pointer; }
+  [hidden] { display: none !important; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  details { border-top: 1px solid var(--line); }
+  summary { display: flex; justify-content: space-between; align-items: center; min-height: 56px; font-weight: 550; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: ''; width: 9px; height: 9px; margin-right: 6px; border: solid var(--quiet); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
+  details[open] summary::after { transform: rotate(225deg); }
+  .fold { padding-bottom: 20px; }
+  input[type=range] { width: 100%; height: 32px; margin: 0; accent-color: #fff; }
+  input[type=checkbox] {
+    appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px; background: rgb(255 255 255 / .22);
+    cursor: pointer; transition: background .2s;
   }
-  #tools label { display: grid; gap: 4px; }
-  #tools label.check { display: flex; gap: 8px; align-items: center; }
-  #tools input { accent-color: var(--cyan); }
-  #tools select, #tools button {
-    width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
-    background: #102833; color: inherit; font: inherit; cursor: pointer;
+  input[type=checkbox]::before { content: ''; display: block; width: 26px; height: 26px; margin: 3px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  input[type=checkbox]:checked { background: #248a3d; }
+  input[type=checkbox]:checked::before { transform: translateX(20px); }
+  :focus-visible { outline: 3px solid #6cb6ff; outline-offset: 2px; }
+  @media (max-width: 760px) {
+    #card { left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; transform: none; max-height: 62dvh; padding: 22px; gap: 14px; border-radius: 28px; }
+    h1 { font-size: 25px; }
   }
-  #tools form { display: grid; gap: 8px; }
-  #tools [hidden] { display: none; }
-  #tools form.claude { padding-top: 12px; border-top: 1px solid var(--line); }
-  #tools input[type=password], #tools input[type=text] {
-    width: 100%; min-height: 42px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
-    background: #061017; color: inherit; font: inherit;
-  }
-  #tools button:hover { border-color: var(--cyan); }
-  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  #reply { margin: 0; overflow-wrap: anywhere; }
-  #status { margin: 0; color: #93b8c4; font-size: 13px; overflow-wrap: anywhere; }
-  @media (max-width: 640px) {
-    header { right: 236px; }
-    header p { font-size: 13px; }
-    #tools { top: 60px; right: 12px; width: 210px; }
-    #enter { inset: auto 16px 16px; max-width: none; padding: 0 12px; }
-  }
+  @media (prefers-reduced-transparency: reduce) { #card { background: #2c2d33; backdrop-filter: none; -webkit-backdrop-filter: none; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 <script type="importmap">
 { "imports": {
@@ -76,48 +83,58 @@
 </script>
 </head>
 <body>
-<header>
-  <h1>MR Hologram Desk</h1>
-  <p id="hint">Drag to orbit, scroll to zoom. The floating panel is clickable here too.</p>
-</header>
-
-<section id="tools" aria-label="Preview controls">
-  <label>Model <select id="model"></select></label>
-  <label>Explode <input id="explode" type="range" min="0" max="1" step="0.001" value="0"></label>
-  <label class="check"><input id="holo" type="checkbox" checked> Hologram accent</label>
-  <div class="row">
-    <button id="reset" type="button">Reset</button>
-    <button id="reload" type="button">Reload Models</button>
+<main id="card">
+  <div>
+    <h1>MR Hologram Desk</h1>
+    <p id="hint">Your 3D models, floating over your real desk.</p>
   </div>
+  <button id="enter" type="button" disabled>Checking…</button>
   <form id="lock" hidden>
     <label id="password-row">Your models are locked
       <input id="password" type="password" autocomplete="current-password" placeholder="Password" required></label>
     <button id="unlock" type="submit">Unlock</button>
     <button id="relock" type="button" hidden>Lock my models</button>
   </form>
-  <form id="connect" class="claude">
-    <label>Talk to Claude
-      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Claude API key" required></label>
-    <label class="check"><input id="remember" type="checkbox"> Remember on this device</label>
-    <button type="submit">Connect</button>
-  </form>
-  <form id="chat" class="claude" hidden>
-    <label>Talk to Claude <input id="request" type="text" autocomplete="off" placeholder="Make the rails red"></label>
-    <div class="row">
-      <button type="submit">Send</button>
-      <button id="talk" type="button">Talk</button>
-    </div>
-    <button id="allow-mic" type="button" hidden>Allow microphone</button>
-    <label>Speech language <select id="language">
-      <option value="en-US">English</option><option value="es-ES">Español (España)</option><option value="es-MX">Español (México)</option>
-    </select></label>
-    <button id="forget" type="button">Remove API key</button>
-  </form>
-  <p id="reply" role="status" hidden></p>
+  <div>
+    <details name="settings">
+      <summary>Preview and models</summary>
+      <div class="fold">
+        <label>Model <select id="model"></select></label>
+        <label>Explode <input id="explode" type="range" min="0" max="1" step="0.001" value="0"></label>
+        <label class="check">Hologram accent <input id="holo" type="checkbox" checked></label>
+        <div class="row">
+          <button id="reset" type="button">Reset</button>
+          <button id="reload" type="button">Reload</button>
+        </div>
+      </div>
+    </details>
+    <details name="settings">
+      <summary>Talk to Claude</summary>
+      <div class="fold">
+        <form id="connect">
+          <label>Claude API key
+            <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" required></label>
+          <label class="check">Remember on this device <input id="remember" type="checkbox"></label>
+          <button type="submit">Connect</button>
+        </form>
+        <form id="chat" hidden>
+          <label>Ask for a change <input id="request" type="text" autocomplete="off" placeholder="Make the rails red"></label>
+          <div class="row">
+            <button type="submit">Send</button>
+            <button id="talk" type="button">Talk</button>
+          </div>
+          <button id="allow-mic" type="button" hidden>Allow microphone</button>
+          <label>Speech language <select id="language">
+            <option value="en-US">English</option><option value="es-ES">Español (España)</option><option value="es-MX">Español (México)</option>
+          </select></label>
+          <button id="forget" type="button">Remove API key</button>
+        </form>
+        <p id="reply" role="status" hidden></p>
+      </div>
+    </details>
+  </div>
   <p id="status" role="status">Loading…</p>
-</section>
-
-<button id="enter" type="button" disabled>Checking for WebXR…</button>
+</main>
 
 <script type="module">
 import * as THREE from 'three';
@@ -158,7 +175,7 @@ renderer.xr.enabled = true;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-const PREVIEW_BG = new THREE.Color(0x061017);
+const PREVIEW_BG = new THREE.Color(0x1a1b1f);
 scene.background = PREVIEW_BG;
 
 const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 50);
@@ -174,7 +191,9 @@ function resize() {
   camera.aspect = innerWidth / innerHeight;
   // Portrait windows need a taller view to fit the same desk width.
   camera.fov = camera.aspect < 1 ? 72 : 50;
-  camera.updateProjectionMatrix();
+  // Centre the desk in the space beside the card, or above it on narrow windows.
+  if (innerWidth > 760) camera.setViewOffset(innerWidth, innerHeight, -204, 0, innerWidth, innerHeight);
+  else camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * 0.24, innerWidth, innerHeight);
   renderer.setSize(innerWidth, innerHeight);
 }
 addEventListener('resize', resize);
@@ -494,6 +513,7 @@ const switchBack = addPlane(0.288, BTN_H + 0.004, -INNER + 0.142, ROW_Y[2], 2, (
   ctx.beginPath(); ctx.roundRect(0, 0, w, h, h / 2);
   ctx.fillStyle = INSET[0]; ctx.fill();
 });
+switchBack.mesh.renderOrder = 1.5;   // always behind the two buttons, from any angle
 switchBack.redraw();
 const mainButtons = [
   addButton('Assemble', -INNER + 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(0)),
@@ -1293,7 +1313,10 @@ async function detectXR() {
   const ar = await navigator.xr?.isSessionSupported('immersive-ar').catch(() => false);
   // On a Quest the button stays usable regardless, so a real error can be shown.
   ui.enter.disabled = !ar && !onQuest;
-  ui.enter.textContent = ar || onQuest ? 'Enter MR Desk' : 'Open this page in the Quest browser to enter MR';
+  ui.enter.textContent = ar || onQuest ? 'Enter MR Desk' : 'Needs a Quest headset';
+  ui.hint.textContent = ar || onQuest
+    ? 'Your 3D models, floating over your real desk.'
+    : 'Open this page in the Quest browser to see your models over your real desk. Here you can drag to look around.';
   if (!ar && !onQuest && navigator.xr && await navigator.xr.isSessionSupported('immersive-vr').catch(() => false)) {
     ui.hint.textContent = 'This browser cannot show your room. Use the Browser app inside the headset, not a PC link.';
   }
@@ -1345,6 +1368,7 @@ function leaveXR() {
     ui.explode.value = explodeTarget;
     ui.enter.disabled = false;
     resize();
+    if (!ui.hint.textContent) detectXR();
   });
 }
 
