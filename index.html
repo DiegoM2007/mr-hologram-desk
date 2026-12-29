@@ -6,7 +6,7 @@
     1. Drop  my-model.js  (or .glb / .gltf)  into  models/
     2. git push   -> the GitHub Action rebuilds models/manifest.json and redeploys
        (testing locally instead? run:  node scan-models.js )
-    3. Press "Reload Models" on the desk panel.
+    3. Poke "Models", then "Reload Models" on the desk panel.
 
   A .js model is an ES module with one default export:
     export default function buildModel(THREE) {
@@ -250,14 +250,16 @@ ring.position.y = -0.27;
 desk.add(ring);
 
 /* ----------------------------------------------------------- pokeable panel */
-const PANEL_W = 0.38, PANEL_H = 0.288;
-const TRACK_HALF = 0.14, TRACK_Y = 0.083;
-const BTN_W = 0.085, BTN_H = 0.038;
-const ROW_W = 0.176, ROW_H = 0.032, ROWS = 6;   // model list: two columns, three rows
-const SIDE_W = 0.22, SIDE_X = PANEL_W / 2 + 0.008 + SIDE_W / 2;   // Claude panel, on the right
+// One glass window with four rows, and a bar for Claude below it. All sizes are in metres.
+const PANEL_W = 0.46, PANEL_H = 0.329;
+const WINDOW_H = 0.246, BAR_H = 0.075;
+const INNER = 0.214;                                  // half the usable width
+const ROW_Y = [0.1255, 0.0695, 0.0135, -0.0425], BTN_H = 0.046;
+const TRACK_HALF = 0.092, TRACK_Y = ROW_Y[1];
+const ROWS = 5;                                       // models per page in the list
 const PRESS_Z = 0.006, REARM_Z = 0.02;
 const panel = new THREE.Group();
-panel.position.set(0, -0.304, 0.339);
+panel.position.set(0, -0.297, 0.332);
 panel.rotation.x = -Math.PI / 4;
 desk.add(panel);
 
@@ -285,33 +287,43 @@ function fitText(ctx, text, maxWidth, size, weight) {
   while (ctx.measureText(text).width > maxWidth && --size > 14);
 }
 
-function drawBacking(ctx, w, h) {
-  ctx.beginPath(); ctx.roundRect(3, 3, w - 6, h - 6, 36);
-  ctx.fillStyle = 'rgba(5,22,31,0.82)'; ctx.fill();
-  ctx.strokeStyle = 'rgba(95,227,255,0.55)'; ctx.lineWidth = 3; ctx.stroke();
+// Tinted glass. Web pages cannot see the room through the cameras, so it cannot be blurred.
+function drawGlass(ctx, w, h) {
+  ctx.beginPath(); ctx.roundRect(3, 3, w - 6, h - 6, Math.min(80, h / 2 - 3));
+  const tint = ctx.createLinearGradient(0, 0, 0, h);
+  tint.addColorStop(0, 'rgba(58,59,66,0.88)'); tint.addColorStop(1, 'rgba(28,29,33,0.9)');
+  ctx.fillStyle = tint; ctx.fill();
+  const rim = ctx.createLinearGradient(0, 0, 0, h);
+  rim.addColorStop(0, 'rgba(255,255,255,0.6)'); rim.addColorStop(1, 'rgba(255,255,255,0.14)');
+  ctx.strokeStyle = rim; ctx.lineWidth = 3; ctx.stroke();
 }
-const backing = canvasPlane(PANEL_W, PANEL_H, drawBacking);
+function addPlane(w, h, x, y, order, draw) {
+  const plane = canvasPlane(w, h, draw);
+  plane.mesh.position.set(x, y, order === 1 ? 0 : 0.001);
+  plane.mesh.renderOrder = order;
+  panel.add(plane.mesh);
+  return plane;
+}
+const backing = addPlane(PANEL_W, WINDOW_H, 0, (PANEL_H - WINDOW_H) / 2, 1, drawGlass);
+const bar = addPlane(PANEL_W, BAR_H, 0, (BAR_H - PANEL_H) / 2, 1, drawGlass);
 backing.redraw();
-backing.mesh.renderOrder = 1;
-panel.add(backing.mesh);
-const sideBacking = canvasPlane(SIDE_W, PANEL_H, drawBacking);
-sideBacking.redraw();
-sideBacking.mesh.position.x = SIDE_X;
-sideBacking.mesh.renderOrder = 1;
-panel.add(sideBacking.mesh);
+bar.redraw();
 
-const readout = canvasPlane(PANEL_W - 0.03, 0.024, (ctx, w, h, text) => {
-  ctx.fillStyle = '#d9f4fb'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  fitText(ctx, text, w, 40, 500);
-  ctx.fillText(text, w / 2, h / 2);
+// Shows [name, detail] for a model, or a plain message.
+const readout = addPlane(0.234, BTN_H, -INNER + 0.121, ROW_Y[0], 2, (ctx, w, h, text) => {
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
+  if (!Array.isArray(text)) { ctx.textBaseline = 'top'; wrapText(ctx, text, w, h); return; }
+  ctx.textBaseline = 'middle';
+  fitText(ctx, text[0], w, 56, 600);
+  ctx.fillText(text[0], 0, h * 0.34, w);
+  ctx.fillStyle = '#d2d2d8';
+  fitText(ctx, text[1], w, 34, 400);
+  ctx.fillText(text[1], 0, h * 0.78, w);
 });
-readout.mesh.position.set(0, 0.121, 0.001);
-readout.mesh.renderOrder = 2;
-panel.add(readout.mesh);
 
 /** Wraps text into the box, shrinking it until it fits. */
 function wrapText(ctx, text, w, h) {
-  let lines, size = 42;
+  let lines, size = 44;
   for (;;) {
     ctx.font = `500 ${size}px system-ui, sans-serif`;
     lines = [''];
@@ -320,41 +332,56 @@ function wrapText(ctx, text, w, h) {
       if (ctx.measureText(line).width <= w || !lines.at(-1)) lines[lines.length - 1] = line;
       else lines.push(word);
     }
-    if (lines.length * size * 1.3 <= h || size <= 24) break;
+    if (lines.length * size * 1.3 <= h || size <= 28) break;
     size -= 2;
   }
   const max = Math.floor(h / (size * 1.3));
   if (lines.length > max) { lines.length = max; lines[max - 1] += '…'; }
-  lines.forEach((line, i) => ctx.fillText(line, 0, i * size * 1.3, w));
+  const top = (h - lines.length * size * 1.3) / 2 + size * 0.15;
+  lines.forEach((line, i) => ctx.fillText(line, 0, top + i * size * 1.3, w));
 }
-const captionPlane = canvasPlane(SIDE_W - 0.03, PANEL_H - 0.095, (ctx, w, h, text) => {
-  ctx.fillStyle = '#d9f4fb'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+const captionPlane = addPlane(0.292, BAR_H - 0.012, 0.066, bar.mesh.position.y, 2, (ctx, w, h, text) => {
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
   wrapText(ctx, text, w, h);
 });
-captionPlane.mesh.position.set(SIDE_X, 0.033, 0.001);
-captionPlane.mesh.renderOrder = 2;
-panel.add(captionPlane.mesh);
 
 const basic = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
 
-const track = new THREE.Mesh(new THREE.BoxGeometry(TRACK_HALF * 2, 0.005, 0.002), basic(0x2b6577));
-track.position.set(0, TRACK_Y, 0.002);
-const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.005, 0.003), basic(0x5fe3ff));
-fill.position.set(0, TRACK_Y, 0.002);
-const knob = new THREE.Mesh(new THREE.SphereGeometry(0.011, 20, 14), basic(0xd9f9ff));
-knob.position.set(-TRACK_HALF, TRACK_Y, 0.004);
-panel.add(track, fill, knob);
+const slider = new THREE.Group();
+slider.position.set(0, TRACK_Y, 0.002);
+panel.add(slider);
+const track = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, TRACK_HALF * 2, 6, 16), basic(0x6b6c74));
+track.rotation.z = Math.PI / 2;
+track.scale.z = 0.2;
+const fill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.012, 0.003), basic(0xffffff));
+const fillEnd = new THREE.Mesh(new THREE.SphereGeometry(0.006, 20, 14), basic(0xffffff));
+fillEnd.position.x = -TRACK_HALF;
+fillEnd.scale.z = 0.25;
+const knob = new THREE.Mesh(new THREE.SphereGeometry(0.014, 28, 18), basic(0xffffff));
+knob.position.z = 0.003;
+knob.scale.z = 0.4;
+slider.add(track, fill, fillEnd, knob);
 
 const buttons = [];
-function addButton(label, x, y, w, h, action, isOn = null) {
-  const button = { label, on: false, x, y, w, h, action, isOn, hover: false, flash: 0 };
+const LIGHT = ['#f6f6f8', '#1c1c1e'], DARK = ['#5d5e66', '#fff'], INSET = ['#34353a', '#fff'], RECORDING = ['#d70015', '#fff'];
+function drawMic(ctx, x, y, size, color) {
+  ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = size * 0.1; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.roundRect(x - size * 0.16, y - size * 0.5, size * 0.32, size * 0.58, size * 0.16); ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y - size * 0.08, size * 0.31, 0, Math.PI); ctx.moveTo(x, y + size * 0.23); ctx.lineTo(x, y + size * 0.46); ctx.stroke();
+}
+/** kind: '' for a normal button, 'inset' for one side of a switch, 'talk' for the Claude button. */
+function addButton(label, x, y, w, h, action, isOn = null, kind = '') {
+  const button = { label, on: false, x, y, w, h, action, isOn, hover: false, flash: 0, lift: 0 };
   const b = canvasPlane(w, h, (ctx, cw, ch) => {
-    ctx.beginPath(); ctx.roundRect(3, 3, cw - 6, ch - 6, 18);
-    ctx.fillStyle = button.on ? 'rgb(150,88,14)' : 'rgb(28,84,102)'; ctx.fill();
-    ctx.strokeStyle = button.on ? 'rgb(255,196,110)' : 'rgb(110,205,226)'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    fitText(ctx, button.label, cw - 28, 40, 600);
-    ctx.fillText(button.label, cw / 2, ch / 2);
+    const [back, front] = kind === 'talk' ? (button.on ? RECORDING : LIGHT) : button.on ? LIGHT : kind === 'inset' ? INSET : DARK;
+    ctx.beginPath(); ctx.roundRect(2, 2, cw - 4, ch - 4, ch / 2);
+    ctx.fillStyle = back; ctx.fill();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const icon = kind === 'talk' && button.label === 'Talk' ? 64 : 0;
+    fitText(ctx, button.label, cw - 56 - icon, kind === 'talk' ? 54 : 44, 600);
+    if (icon) drawMic(ctx, cw / 2 - ctx.measureText(button.label).width / 2 - 14, ch / 2, 62, front);
+    ctx.fillStyle = front;
+    ctx.fillText(button.label, cw / 2 + icon / 2 - (icon ? 4 : 0), ch / 2 + 2);
   });
   button.mesh = b.mesh;
   button.redraw = b.redraw;
@@ -365,6 +392,7 @@ function addButton(label, x, y, w, h, action, isOn = null) {
   buttons.push(button);
   return button;
 }
+const onSlider = (p) => slider.visible && Math.abs(p.y - TRACK_Y) < BTN_H / 2 && Math.abs(p.x) < TRACK_HALF + 0.015;
 const hits = (b, p) => b.mesh.visible && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
 
 /* ------------------------------------------------------------ model state */
@@ -381,9 +409,9 @@ let current = null;
 let explodeTarget = 0, explodeNow = 0;
 let explodeMode = false, hologram = true, loading = false;
 
-function say(text) {
+function say(text, onPanel = text) {
   ui.status.textContent = text;
-  readout.redraw(text);
+  readout.redraw(onPanel);
 }
 function setExplode(v) {
   explodeTarget = THREE.MathUtils.clamp(v, 0, 1);
@@ -402,9 +430,8 @@ function resetModel() {
 function describe() {
   if (!current) return;
   const n = current.parts.length;
-  say(explodeMode
-    ? 'Explode Mode: pinch with both hands and spread'
-    : `${current.name}  ·  ${n} part${n === 1 ? ' (nothing to explode)' : 's'}  ·  ${models.indexOf(current) + 1}/${models.length}`);
+  const detail = `${n === 1 ? 'One part, nothing to explode' : n + ' parts'}  ·  ${models.indexOf(current) + 1} of ${models.length}`;
+  say(`${current.name}  ·  ${detail}`, [current.name, explodeMode ? 'Pinch with both hands and spread' : detail]);
 }
 function show(index) {
   if (!models.length) return;
@@ -426,43 +453,72 @@ function setHologram(on) {
   applyHologram();
 }
 
-const controls = [
-  ['Assemble', () => setExplode(0)],
-  ['Explode', () => setExplode(1)],
-  ['Reset', resetModel],
-  ['Next Model', nextModel],
-  ['Explode Mode', () => { explodeMode = !explodeMode; dropAll(); describe(); }, () => explodeMode],
-  ['Hologram', () => setHologram(!hologram), () => hologram],
-  ['Recenter', () => { placePending = true; }],
-  ['Reload Models', () => loadAll()],
+function setExplodeMode(on) {
+  if (explodeMode === on) return;
+  explodeMode = on;
+  dropAll();
+  describe();
+}
+
+/* Row 1 is always there. Rows 2 to 4 show the controls, or the list of models. */
+let listOpen = false;
+function openList(open) {
+  listOpen = open;
+  listButton.label = open ? 'Done' : 'Models';
+  listButton.redraw();
+  slider.visible = switchBack.mesh.visible = !open;
+  for (const b of mainButtons) b.mesh.visible = !open;
+  reloadButton.mesh.visible = open;
+  if (open) page = Math.floor(Math.max(0, models.indexOf(current)) / perPage());
+  drawRows();
+}
+const listButton = addButton('Models', 0.089, ROW_Y[0], 0.1, BTN_H, () => openList(!listOpen));
+addButton('Next', INNER - 0.0325, ROW_Y[0], 0.065, BTN_H, nextModel);
+
+const switchBack = addPlane(0.288, BTN_H + 0.004, -INNER + 0.142, ROW_Y[2], 2, (ctx, w, h) => {
+  ctx.beginPath(); ctx.roundRect(0, 0, w, h, h / 2);
+  ctx.fillStyle = INSET[0]; ctx.fill();
+});
+switchBack.redraw();
+const mainButtons = [
+  addButton('Assemble', -INNER + 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(0)),
+  addButton('Explode', INNER - 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(1)),
+  // What spreading both hands does.
+  addButton('Hands scale', -INNER + 0.071, ROW_Y[2], 0.14, BTN_H, () => setExplodeMode(false), () => !explodeMode, 'inset'),
+  addButton('Hands explode', -INNER + 0.213, ROW_Y[2], 0.14, BTN_H, () => setExplodeMode(true), () => explodeMode, 'inset'),
+  addButton('Hologram', INNER - 0.0665, ROW_Y[2], 0.133, BTN_H, () => setHologram(!hologram), () => hologram),
+  addButton('Reset', -0.146, ROW_Y[3], 0.136, BTN_H, resetModel),
+  addButton('Recenter', 0, ROW_Y[3], 0.136, BTN_H, () => { placePending = true; }),
+  addButton('Undo', 0.146, ROW_Y[3], 0.136, BTN_H, () => undoButton()),
 ];
-controls.forEach(([label, action, isOn], i) =>
-  addButton(label, (i % 4 - 1.5) * (BTN_W + 0.006), 0.036 - Math.floor(i / 4) * (BTN_H + 0.006), BTN_W, BTN_H, action, isOn));
 
 /* The model list. With more models than rows, the last row turns the page. */
 let page = 0;
-const rows = Array.from({ length: ROWS }, (_, i) =>
-  addButton('', (i % 2 - 0.5) * (ROW_W + 0.006), -0.048 - Math.floor(i / 2) * (ROW_H + 0.004), ROW_W, ROW_H, () => pickRow(i)));
+const slot = (i) => [(i % 2 - 0.5) * 0.219, ROW_Y[1 + Math.floor(i / 2)], 0.209, BTN_H];
+const rows = Array.from({ length: ROWS }, (_, i) => addButton('', ...slot(i), () => pickRow(i)));
+const reloadButton = addButton('Reload Models', ...slot(ROWS), () => loadAll(), null, 'inset');
 const perPage = () => (models.length > ROWS ? ROWS - 1 : ROWS);
 function pickRow(i) {
   if (i === perPage()) {
     page = (page + 1) % Math.ceil(models.length / perPage());
     drawRows();
-  } else {
-    const index = page * perPage() + i;
-    if (models[index] && models[index] !== current) show(index);
+    return;
   }
+  const index = page * perPage() + i;
+  if (models[index] && models[index] !== current) show(index);
+  openList(false);
 }
 function drawRows() {
   const n = perPage();
   rows.forEach((row, i) => {
     const more = i === n, model = more ? null : models[page * n + i];
-    row.mesh.visible = more || !!model;
+    row.mesh.visible = listOpen && (more || !!model);
     row.on = !!model && model === current;
     row.label = more ? `More (${page + 1}/${Math.ceil(models.length / n)})` : model?.name ?? '';
     row.redraw();
   });
 }
+openList(false);
 
 /* ------------------------------------------------- import + explode index */
 const draco = new DRACOLoader().setDecoderPath(CDN + 'libs/draco/gltf/');
@@ -753,7 +809,7 @@ function snapshot() {
   if (turnSaved) return;
   turnSaved = true;
   undoStack.push({
-    model: current, scale: targetScale, explode: explodeTarget, pos: targetPos.clone(), quat: targetQuat.clone(),
+    model: current, posed: null,   // the placement, kept only when Claude changes it
     parts: current.parts.map((p) => ({
       home: p.home.clone(), size: p.size, scale: p.mesh.scale.clone(), visible: p.mesh.visible, material: p.mesh.material,
     })),
@@ -859,6 +915,7 @@ function editModel({ model, size, move, explode, recenter }) {
   const amount = explode === undefined ? null : number(explode, 0, 1, 'explode');
   const by = move ? worldMove(move) : null;
   snapshot();
+  undoStack.at(-1).posed ??= { scale: targetScale, explode: explodeTarget, pos: targetPos.clone(), quat: targetQuat.clone() };
   if (index >= 0 && models[index] !== current) show(index);
   if (recenter) goHome();
   if (scale) targetScale = scale;
@@ -883,10 +940,13 @@ function undoEdits({ all }) {
   turnSaved = false;
   const first = steps.at(-1);
   if (first.model !== current) show(models.indexOf(first.model));
-  targetScale = first.scale;
-  targetPos.copy(first.pos);
-  targetQuat.copy(first.quat);
-  setExplode(first.explode);
+  const placed = steps.findLast((s) => s.posed)?.posed;
+  if (placed) {
+    targetScale = placed.scale;
+    targetPos.copy(placed.pos);
+    targetQuat.copy(placed.quat);
+    setExplode(placed.explode);
+  }
   applyExplode(explodeNow);
   return 'Undone. The desk now has:\n' + describeDesk();
 }
@@ -968,7 +1028,7 @@ function readHand(h, dt) {
 
 function poke(h) {
   const p = panel.worldToLocal(h.local.copy(h.tip));
-  const inside = (Math.abs(p.x) < PANEL_W / 2 || Math.abs(p.x - SIDE_X) < SIDE_W / 2) && Math.abs(p.y) < PANEL_H / 2;
+  const inside = Math.abs(p.x) < PANEL_W / 2 && Math.abs(p.y) < PANEL_H / 2;
   h.onPanel = inside && p.z < 0.05 && p.z > -0.05;
   if (h.pinching) { h.armed = h.sliding = false; h.prevZ = p.z; return; }
 
@@ -982,7 +1042,7 @@ function poke(h) {
   const pressed = h.armed && h.prevZ > PRESS_Z && p.z <= PRESS_Z;
   if (pressed) {
     h.armed = false;
-    if (Math.abs(p.y - TRACK_Y) < 0.017 && Math.abs(p.x) < TRACK_HALF + 0.015) h.sliding = true;
+    if (onSlider(p)) h.sliding = true;
   }
   if (h.onPanel) {
     for (let i = 0; i < buttons.length; i++) {
@@ -1077,7 +1137,7 @@ function placeDesk(frame) {
 }
 
 /* -------------------------------------------------------------- frame loop */
-const HOVER = 0xffffff, IDLE = 0xd3e4e9, ACTIVE = 0xffc45c;
+const HOVER = 0xffffff, IDLE = 0xdcdcdf;
 let last = 0;
 
 renderer.setAnimationLoop((now, frame) => {
@@ -1095,10 +1155,13 @@ renderer.setAnimationLoop((now, frame) => {
   }
   for (let i = 0; i < buttons.length; i++) {
     const b = buttons[i];
+    // Buttons rise toward a finger and dip when poked.
     b.flash = Math.max(0, b.flash - dt * 5);
-    b.mesh.position.z = 0.003 - b.flash * 0.0015;
-    b.mesh.scale.setScalar(1 - b.flash * 0.07);
-    b.mesh.material.color.setHex(b.isOn && b.isOn() ? ACTIVE : b.hover ? HOVER : IDLE);
+    b.lift += ((b.hover ? 1 : 0) - b.lift) * (1 - Math.exp(-20 * dt));
+    b.mesh.position.z = 0.003 + b.lift * 0.003 - b.flash * 0.002;
+    b.mesh.scale.setScalar(1 + b.lift * 0.03 - b.flash * 0.07);
+    b.mesh.material.color.setHex(b.hover ? HOVER : IDLE);
+    if (b.isOn && b.isOn() !== b.on) { b.on = !b.on; b.redraw(); }   // only when it changes
   }
 
   const ease = 1 - Math.exp(-18 * dt);
@@ -1194,8 +1257,13 @@ $('reset').addEventListener('click', resetModel);
 $('reload').addEventListener('click', loadAll);
 
 /* ---------------------------------------------------------- talk to Claude */
-const TALK_LABEL = { idle: 'Talk', connecting: 'Connecting…', listening: 'Listening… poke to send', thinking: 'Thinking… poke to stop', speaking: 'Speaking… poke to talk' };
-const talkButton = addButton('Talk', SIDE_X, -0.108, SIDE_W - 0.02, 0.05, () => talk.press(), () => talk.state !== 'idle');
+const TALK_LABEL = { idle: 'Talk', connecting: 'Wait…', listening: 'Send', thinking: 'Stop', speaking: 'Talk' };
+const talkButton = addButton('Talk', -0.152, bar.mesh.position.y, 0.128, 0.057, () => talk.press(), () => talk.state === 'listening', 'talk');
+function undoButton() {
+  if (talk.state !== 'idle') talk.stop();
+  shownCaption = undoEdits({}).split('.')[0] + '.';
+  captionPlane.redraw(shownCaption);
+}
 const talk = createTalk({
   desk: { state: describeDesk, beginTurn: () => { turnSaved = false; }, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
   onChange: showTalk,
@@ -1203,7 +1271,8 @@ const talk = createTalk({
 let shownCaption = null;
 function showTalk({ state, caption, connected }) {
   if (talkButton.label !== TALK_LABEL[state]) { talkButton.label = TALK_LABEL[state]; talkButton.redraw(); }
-  if (caption !== shownCaption) { shownCaption = caption; captionPlane.redraw(caption); }
+  const text = state === 'thinking' ? 'Thinking… ' + caption : caption;
+  if (text !== shownCaption) { shownCaption = text; captionPlane.redraw(text); }
   $('reply').textContent = caption;
   $('reply').hidden = !caption;
   $('connect').hidden = connected;
@@ -1241,7 +1310,7 @@ const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
 function panelHit(e) {
   mouse.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
   raycaster.setFromCamera(mouse, camera);
-  const hit = raycaster.intersectObjects([backing.mesh, sideBacking.mesh], false)[0];
+  const hit = raycaster.intersectObjects([backing.mesh, bar.mesh], false)[0];
   return hit ? panel.worldToLocal(hit.point) : null;
 }
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -1249,7 +1318,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   if (!p) return;
   const b = buttons.find((q) => hits(q, p));
   if (b) { b.flash = 1; b.action(); }
-  else if (Math.abs(p.y - TRACK_Y) < 0.02 && Math.abs(p.x) < PANEL_W / 2) {
+  else if (onSlider(p)) {
     dragTrack = true;
     orbit.enabled = false;
     setExplode((p.x / TRACK_HALF + 1) / 2);

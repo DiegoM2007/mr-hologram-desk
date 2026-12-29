@@ -7,7 +7,7 @@ No build step. Three.js loads from a CDN.
 
 1. Drop `my-model.js`, `.glb` or `.gltf` into `models/`.
 2. Push to `main`. The GitHub Action rebuilds the manifest and redeploys.
-3. Press **Reload Models** on the desk panel once the deploy finishes (about a minute).
+3. Poke **Models**, then **Reload Models** on the panel once the deploy finishes (about a minute).
 
 A `.js` model exports one function:
 
@@ -47,8 +47,9 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | --- | --- |
 | Pinch near the model with one hand | Move and rotate |
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
-| Both hands with **Explode Mode** on | Spread to explode, close to assemble |
-| Poke the panel | Explode slider, buttons, and a list of models to switch between |
+| Both hands with **Hands explode** on | Spread to explode, close to assemble |
+| Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
+| Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
 **Recenter** brings the desk in front of you. Touch controllers also work: the trigger is the pinch.
