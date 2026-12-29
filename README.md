@@ -49,8 +49,27 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
 | Both hands with **Explode Mode** on | Spread to explode, close to assemble |
 | Poke the panel | Explode slider, buttons, and a list of models to switch between |
+| Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
 **Recenter** brings the desk in front of you. Touch controllers also work: the trigger is the pinch.
+
+## Talk to Claude
+
+Say "make the rails red", "hide the laptop", "lift the left pad ten centimetres" or "undo that".
+Claude can change the colour, size, visibility and position of parts, switch models, and explode them.
+Changes last until you reload the models. They never touch the model files.
+
+1. Create an API key in the [Claude Console](https://platform.claude.com/). Make a separate key for this page,
+   with a low spending limit and an expiry date. Requests are billed to that account.
+2. On the headset, open the page, paste the key under **Talk to Claude**, press **Connect** and allow the microphone.
+3. Enter MR and poke **Talk**.
+
+The key stays in the page's memory, or in this browser if you tick **Remember on this device**. It is sent only to
+`api.anthropic.com`. Any code running on the page could read it, including `.js` models and the CDN scripts,
+so use a key you can revoke. Never put a key in this repo.
+
+Speech recognition needs Quest Browser 158 or later. The browser may send your voice to its own speech service.
+Replies are always shown on the panel, and read aloud if the browser has a voice.
 
 ## Run locally
 

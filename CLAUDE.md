@@ -1,9 +1,11 @@
 # MR Hologram Desk
 
-Static WebXR app: all app code is in `index.html`, with no build step. This repo and its site are **public**.
+Static WebXR app: the app is `index.html`, and talking to Claude is `voice.js`. There is no build step. This repo and its site are **public**.
 
 - AR passthrough only. Never add a VR fallback.
 - Allocate nothing in the render loop.
+- Never put an API key in the repo, or ask for one: the user types it on the page. Test `voice.js` with a fake API.
+- When `voice.js` changes, raise `?v=` in its import in `index.html`.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.
 
 ## "Sync my models"
