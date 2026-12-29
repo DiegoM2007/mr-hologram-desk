@@ -53,7 +53,8 @@
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #status { margin: 0; color: #93b8c4; font-size: 13px; overflow-wrap: anywhere; }
   @media (max-width: 640px) {
-    header p { display: none; }
+    header { right: 236px; }
+    header p { font-size: 13px; }
     #tools { top: 60px; right: 12px; width: 210px; }
     #enter { inset: auto 16px 16px; max-width: none; padding: 0 12px; }
   }
@@ -68,7 +69,7 @@
 <body>
 <header>
   <h1>MR Hologram Desk</h1>
-  <p>Drag to orbit, scroll to zoom. The floating panel is clickable here too.</p>
+  <p id="hint">Drag to orbit, scroll to zoom. The floating panel is clickable here too.</p>
 </header>
 
 <section id="tools" aria-label="Preview controls">
@@ -107,7 +108,7 @@ const MAX_HOLO_PARTS = 150;     // skip the accent on very heavy models
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/';
 
 const $ = (id) => document.getElementById(id);
-const ui = { model: $('model'), explode: $('explode'), holo: $('holo'), status: $('status'), enter: $('enter') };
+const ui = { model: $('model'), explode: $('explode'), holo: $('holo'), status: $('status'), hint: $('hint'), enter: $('enter') };
 
 /* ---------------------------------------------------------------- renderer */
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -779,38 +780,46 @@ renderer.setAnimationLoop((now, frame) => {
 });
 
 /* -------------------------------------------------------------- XR session */
-let xrMode = null;
+// AR only: the app shows your real room or explains why it cannot. It never opens in VR.
 const saved = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+const onQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 
 async function detectXR() {
-  const supports = (mode) => navigator.xr?.isSessionSupported(mode).catch(() => false);
-  xrMode = await supports('immersive-ar') ? 'immersive-ar' : await supports('immersive-vr') ? 'immersive-vr' : null;
-  ui.enter.disabled = !xrMode;
-  ui.enter.textContent = xrMode === 'immersive-ar' ? 'Enter MR Desk'
-    : xrMode ? 'Enter VR Desk (no passthrough)'
-    : 'Open this page in the Quest browser to enter MR';
+  if (renderer.xr.isPresenting) return;
+  const ar = await navigator.xr?.isSessionSupported('immersive-ar').catch(() => false);
+  // On a Quest the button stays usable regardless, so a real error can be shown.
+  ui.enter.disabled = !ar && !onQuest;
+  ui.enter.textContent = ar || onQuest ? 'Enter MR Desk' : 'Open this page in the Quest browser to enter MR';
+  if (!ar && !onQuest && navigator.xr && await navigator.xr.isSessionSupported('immersive-vr').catch(() => false)) {
+    ui.hint.textContent = 'This browser cannot show your room. Use the Browser app inside the headset, not a PC link.';
+  }
 }
 
 async function enterXR() {
   ui.enter.disabled = true;
+  ui.hint.textContent = '';
+  let session = null;
   try {
-    const session = await navigator.xr.requestSession(xrMode, {
+    session = await navigator.xr.requestSession('immersive-ar', {
       optionalFeatures: ['local-floor', 'hand-tracking', 'hit-test'],
     });
+    if (session.environmentBlendMode === 'opaque') throw new Error('Passthrough is not available in this session.');
     hasFloor = session.enabledFeatures ? session.enabledFeatures.includes('local-floor') : true;
     renderer.xr.setReferenceSpaceType(hasFloor ? 'local-floor' : 'local');
     saved.pos.copy(camera.position);
     saved.quat.copy(camera.quaternion);
+    scene.background = null;   // before the first frame, so the room is never covered
     session.addEventListener('end', leaveXR);
     await renderer.xr.setSession(session);
     // Holding the Meta button recentres the world: bring the desk along.
     renderer.xr.getReferenceSpace().addEventListener('reset', () => { placePending = true; });
-    scene.background = xrMode === 'immersive-ar' ? null : PREVIEW_BG;
     orbit.enabled = false;
     placePending = true;
   } catch (err) {
     console.error(err);
-    say('Could not start the headset session. ' + err.message);
+    session?.end().catch(() => {});
+    scene.background = PREVIEW_BG;
+    ui.hint.textContent = 'Could not show your room. ' + err.message;
     ui.enter.disabled = false;
   }
 }
