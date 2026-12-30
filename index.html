@@ -149,7 +149,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, pack, unpack, saved as savedBuilds } from './workshop.js?v=2';   // raise v when workshop.js changes
 import { createBody, measure } from './physics.js?v=4';   // raise v when physics.js changes
-import { createTalk } from './voice.js?v=14';   // raise v when voice.js changes, so caches never mix versions
+import { createTalk } from './voice.js?v=15';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -168,8 +168,6 @@ const FIST_ON = 1.25;           // fingers curled more than this make a fist (fi
 const FIST_OFF = 1.5;           // ...and must open past this to end it
 const FIST_HOLD = 0.15;         // seconds both hands must be fists before they explode the model
 const FIST_REWIND = 0.1;        // the last moments before a hand opens don't count (s)
-const POINT_KEEP = 20;          // seconds a part stays chosen after the finger leaves it
-const POINT_TRIANGLES = 8000;   // tested per frame at most, so pointing never costs a frame
 const MAX_RULERS = 10;
 const MAX_HOLO_PARTS = 150;     // skip the accent on very heavy models
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/';
@@ -1465,7 +1463,7 @@ function makeHand(index) {
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
-    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, pointing: 0, aim: new THREE.Vector3(0, 0, -1), pinched: 0, blocked: false, palm: new THREE.Vector3(),
+    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, pinched: 0, blocked: false, palm: new THREE.Vector3(),
     mark: new THREE.Mesh(new THREE.RingGeometry(0.058, 0.063, 48), new THREE.MeshBasicMaterial({ color: 0x5fe3ff, side: THREE.DoubleSide, toneMapped: false })),
     cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
   };
@@ -1486,11 +1484,6 @@ const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quate
 const fists = {
   active: false, wait: false, time: 0, lost: 0, distance: 0, explode: 0, first: 0, flash: 0,
   clock: 0, at: 0, times: new Float32Array(64), values: new Float32Array(64),   // the latest values
-};
-const pointer = {
-  part: null, model: null, keep: 0,                       // the chosen part
-  hand: null, found: null, distance: 0, next: null, steady: 0,      // what the finger is on now
-  scanning: false, at: -1, triangle: 0, best: Infinity, hit: -1, entry: new Float32Array(1024), ray: new THREE.Ray(), local: new THREE.Ray(),
 };
 const two = { active: false, distance: 0, scale: 1, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
 const throwing = new THREE.Vector3(), lastPos = new THREE.Vector3();
@@ -1530,8 +1523,6 @@ function dropAll() {
   two.active = fists.active = fists.wait = false;
   fists.time = fists.lost = fists.flash = 0;
   hands[0].blocked = hands[1].blocked = false;
-  choosePart(null);
-  pointer.hand = null;
   hands[0].ruler = hands[1].ruler = hands[0].over = hands[1].over = null;
   hands[0].mark.visible = hands[1].mark.visible = guide.mesh.visible = false;
   hands[0].grabbing = hands[1].grabbing = false;
@@ -1547,7 +1538,7 @@ function readFist(h, joints) {
     const tip = joints[FINGERS[i][0]], knuckle = joints[FINGERS[i][1]];
     if (!tip || !knuckle) { h.curl = h.index = 9; return; }
     const curl = tip.position.distanceTo(wrist.position) / Math.max(knuckle.position.distanceTo(wrist.position), 0.01);
-    if (i === 0) { h.index = curl; h.aim.lerp(_v.copy(tip.position).sub(knuckle.position).normalize(), 0.35).normalize(); }
+    if (i === 0) h.index = curl;
     if (i === 1) h.palm.lerpVectors(wrist.position, knuckle.position, 0.75);
     sum += curl;
   }
@@ -1646,159 +1637,6 @@ function updateFists(dt) {
     mark.scale.setScalar(size);
     mark.material.color.setHex(fists.flash > 0 ? 0x30d158 : 0x5fe3ff);
   }
-}
-/* Pointing: the index finger out and the others curled. The part it points at lights up, and Claude is told which one it is. */
-const chosen = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({
-  ...GLOW, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  uniforms: { time, full: { value: 1 }, color: { value: new THREE.Color(0xffc400) } },      // full: 1 lights it all, 0 only its rim
-  vertexShader: `
-    varying vec3 n; varying vec3 v;
-    void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); n = normalMatrix * normal; v = -p.xyz; gl_Position = projectionMatrix * p; }`,
-  fragmentShader: `
-    uniform float time, full; uniform vec3 color; varying vec3 n; varying vec3 v;
-    void main() {
-      float edge = 1.0 - abs(dot(normalize(n), normalize(v))), rim = pow(edge, mix(5.0, 2.0, full));
-      gl_FragColor = vec4(color, (0.42 + 0.1 * sin(time * 4.0)) * full + rim * 0.5);
-    }`,
-}));
-const chosenBox = chosen.geometry;
-chosen.visible = chosen.matrixWorldAutoUpdate = chosen.frustumCulled = false;
-chosen.renderOrder = 5;
-// It sits exactly on its part, wherever that has just moved to.
-chosen.onBeforeRender = () => {
-  const mesh = pointer.part?.mesh;
-  if (!mesh) return;
-  chosen.matrixWorld.copy(mesh.matrixWorld);
-  if (chosen.geometry !== chosenBox) return;
-  boundsOf(mesh).getSize(_size);
-  chosen.matrixWorld.multiply(_m.makeTranslation(boundsOf(mesh).getCenter(_mid))).scale(_size);
-};
-const pointLine = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0011, 1, 6).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ ...GLOW, color: 0xffd60a, opacity: 0.7, toneMapped: false }));
-const pointDot = new THREE.Mesh(new THREE.SphereGeometry(0.004, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd60a, toneMapped: false }));
-const pointLabel = canvasPlane(0.16, 0.034, (ctx, w, h, title = '') => {
-  drawGlass(ctx, w, h);
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
-  fitText(ctx, title, w - 50, 54, 600); ctx.fillText(title, w / 2, h / 2);
-});
-pointLine.visible = pointDot.visible = pointLabel.mesh.visible = false;
-pointLabel.mesh.material.depthTest = false;
-pointLabel.mesh.renderOrder = 13;
-pointLabel.text = '';
-scene.add(chosen, pointLine, pointDot, pointLabel.mesh);
-
-const UP = new THREE.Vector3(0, 1, 0), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _at = new THREE.Vector3();
-function boundsOf(mesh) {
-  if (mesh.isInstancedMesh) { if (!mesh.boundingBox) mesh.computeBoundingBox(); return mesh.boundingBox; }
-  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-  return mesh.geometry.boundingBox;
-}
-// Loose lines, repeated and skinned parts are chosen by their box.
-const isSolid = (mesh) => mesh.isMesh && !mesh.isInstancedMesh && !mesh.isSkinnedMesh;
-function choosePart(part) {
-  if (part) pointer.keep = POINT_KEEP;
-  if (part === pointer.part) return;
-  pointer.part = part;
-  if (part) pointer.model = current;      // otherwise updatePointer still has to notice a new model
-  chosen.visible = !!part;
-  if (part) chosen.geometry = isSolid(part.mesh) ? part.mesh.geometry : chosenBox;
-  else { chosen.geometry = chosenBox; pointLabel.mesh.visible = false; }
-}
-/** For Claude: the part's id in the <desk> list, and its name. */
-function pointedAt() {
-  const id = pointer.part && pointer.model === current ? current.parts.indexOf(pointer.part) : -1;
-  return id < 0 ? null : JSON.stringify([id, (pointer.part.mesh.name || 'unnamed').slice(0, 50)]);
-}
-/** Lists the parts whose box the finger's line crosses, and how far away each one is. */
-function startScan(h) {
-  const { ray, local, entry } = pointer, { parts } = current;
-  ray.direction.copy(h.aim);
-  ray.origin.copy(h.tip).addScaledVector(h.aim, -0.03);      // a little back, so touching a part works too
-  pointer.scanning = true;
-  pointer.at = pointer.hit = -1;
-  pointer.best = 1.5;
-  // The panel hides what is behind it.
-  const o = panel.worldToLocal(_a.copy(ray.origin)), p = panel.worldToLocal(_b.copy(ray.origin).add(ray.direction)).sub(o), t = -o.z / p.z;
-  if (t > 0 && Math.abs(o.x + p.x * t) < PANEL_W / 2 && Math.abs(o.y + p.y * t) < PANEL_H / 2) pointer.best = t;
-  for (let i = 0; i < parts.length && i < entry.length; i++) {
-    const { mesh } = parts[i];
-    entry[i] = Infinity;
-    if (!mesh.visible) continue;
-    local.copy(ray).applyMatrix4(_m.copy(mesh.matrixWorld).invert());
-    const bounds = boundsOf(mesh);
-    if (bounds.containsPoint(local.origin)) entry[i] = 0;
-    else if (local.intersectBox(bounds, _at)) entry[i] = _at.applyMatrix4(mesh.matrixWorld).distanceTo(ray.origin);
-  }
-}
-/** Goes on looking, nearest box first. True once it knows what the finger is on. */
-function scan() {
-  const { ray, local, entry } = pointer, { parts } = current;
-  for (let left = POINT_TRIANGLES; left > 0;) {
-    if (pointer.at < 0) {
-      let near = pointer.best;
-      for (let i = 0; i < parts.length && i < entry.length; i++) if (entry[i] < near) { near = entry[i]; pointer.at = i; }
-      if (pointer.at < 0) { pointer.scanning = false; return true; }
-      pointer.triangle = 0;
-    }
-    const { mesh } = parts[pointer.at];
-    if (!isSolid(mesh)) { pointer.best = entry[pointer.at]; pointer.hit = pointer.at; entry[pointer.at] = Infinity; pointer.at = -1; continue; }
-    const { index, attributes: { position } } = mesh.geometry, total = (index ? index.count : position.count) / 3 | 0;
-    const end = Math.min(total, pointer.triangle + left);
-    local.copy(ray).applyMatrix4(_m.copy(mesh.matrixWorld).invert());
-    left -= end - pointer.triangle + 20;
-    for (let k = pointer.triangle * 3; k < end * 3; k += 3) {
-      _a.fromBufferAttribute(position, index ? index.getX(k) : k);
-      _b.fromBufferAttribute(position, index ? index.getX(k + 1) : k + 1);
-      _c.fromBufferAttribute(position, index ? index.getX(k + 2) : k + 2);
-      if (!local.intersectTriangle(_a, _b, _c, false, _at)) continue;
-      const away = _at.applyMatrix4(mesh.matrixWorld).distanceTo(ray.origin);
-      if (away < pointer.best) { pointer.best = away; pointer.hit = pointer.at; }
-    }
-    pointer.triangle = end;
-    if (end === total) { entry[pointer.at] = Infinity; pointer.at = -1; }
-  }
-  return false;
-}
-function updatePointer(dt) {
-  if (pointer.part && (pointer.model !== current || !pointer.part.mesh.visible)) choosePart(null);
-  let hand = null;
-  for (let i = 0; i < 2; i++) {
-    const h = hands[i], others = (h.curl * 3 - h.index) / 2, on = h.pointing > 0;
-    const ok = h.tracked && h.isHand && !h.pinching && !h.blocked && !h.onPanel && !h.sliding && !ruler.on && !fists.active
-      && h.index > (on ? 1.45 : 1.6) && others < (on ? 1.55 : 1.35);
-    h.pointing = ok ? h.pointing + dt : 0;
-    if (h.pointing > 0.12 && (!hand || h === pointer.hand)) hand = h;
-  }
-  if (hand !== pointer.hand || pointer.model !== current) { pointer.hand = hand; pointer.model = current; pointer.scanning = false; pointer.found = pointer.next = null; pointer.steady = 0; }
-  if (hand && current) {
-    if (!pointer.scanning) startScan(hand);
-    if (scan()) {
-      pointer.found = pointer.hit < 0 ? null : current.parts[pointer.hit];
-      pointer.distance = Math.max(0, pointer.best - 0.03);
-    }
-    // A finger on its way to the panel crosses other parts, so it has to stay on one.
-    if (pointer.found !== pointer.next) { pointer.next = pointer.found; pointer.steady = 0; }
-    pointer.steady += dt;
-    if (pointer.next && pointer.steady > (pointer.part ? 0.25 : 0.12)) choosePart(pointer.next);
-  } else if (pointer.part && talk.state === 'idle' && (pointer.keep -= dt) <= 0) choosePart(null);
-
-  pointLine.visible = pointDot.visible = !!hand && !!pointer.found;
-  if (pointLine.visible) {
-    pointLine.position.copy(hand.tip);
-    pointLine.quaternion.setFromUnitVectors(UP, hand.aim);
-    pointLine.scale.y = Math.max(pointer.distance, 0.0001);
-    pointDot.position.copy(hand.tip).addScaledVector(hand.aim, pointer.distance);
-  }
-  if (!pointer.part) return;
-  // Once the finger leaves, only the rim stays lit, so a new colour can be seen.
-  const { full } = chosen.material.uniforms;
-  full.value += ((hand ? 1 : 0) - full.value) * (1 - Math.exp(-8 * dt));
-  // The name floats just above the part.
-  const { mesh } = pointer.part, bounds = boundsOf(mesh);
-  bounds.getCenter(_at).applyMatrix4(mesh.matrixWorld);
-  const reach = _a.copy(bounds.max).applyMatrix4(mesh.matrixWorld).distanceTo(_at);
-  pointLabel.mesh.position.copy(_at);
-  pointLabel.mesh.position.y += Math.min(reach, 0.1) + 0.03;
-  pointLabel.mesh.quaternion.setFromRotationMatrix(_m.lookAt(camera.position, pointLabel.mesh.position, desk.up));
 }
 const FORWARD = new THREE.Vector3(0, 0, 1);
 // Says what to do between the hands, while they do it.
@@ -1940,12 +1778,6 @@ const lengthText = (m) => (m >= 1 ? m.toLocaleString(talk.language, { minimumFra
   : (m * 100).toLocaleString(talk.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' cm');
 // The texts are drawn here, outside the render loop.
 setInterval(() => {
-  if (!pointer.part) return;
-  const text = (pointer.part.mesh.name || 'Part ' + (current.parts.indexOf(pointer.part) + 1)).replace(/_+/g, ' ').trim();
-  if (text !== pointLabel.text) { pointLabel.text = text; pointLabel.redraw(text); }
-  pointLabel.mesh.visible = true;
-}, 60);
-setInterval(() => {
   if (!guide.mesh.visible) return;
   const es = talk.language.startsWith('es'), percent = Math.round(explodeTarget * 100) + ' %';
   const lines = fists.active ? [es ? `Explotar: ${percent}` : `Explode: ${percent}`, es ? 'Separa o junta. Abre las manos para fijar' : 'Apart or together. Open your hands to lock']
@@ -2054,7 +1886,6 @@ function updateGestures(dt) {
   readHand(a, dt);
   readHand(b, dt);
   updateFists(dt);
-  updatePointer(dt);
 
   // The bars at the front of the board come before the model, which can reach over them.
   // With the ruler on, a ruler in reach comes before both.
@@ -2347,7 +2178,7 @@ if (bridge) {
 }
 const talk = createTalk({
   bridge,
-  desk: { state: describeDesk, pointed: pointedAt, beginTurn: () => { turn++; }, build: buildModel, delete_model: deleteModel, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
+  desk: { state: describeDesk, beginTurn: () => { turn++; }, build: buildModel, delete_model: deleteModel, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
   onChange: showTalk, onConnect: () => matchBuilds(),
 });
 let shownCaption = null;
@@ -2468,7 +2299,7 @@ addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, pointer, chosen, ruler, rulers,
+  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, ruler, rulers,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll, talk, describeDesk,
 };

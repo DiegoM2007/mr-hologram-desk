@@ -49,7 +49,6 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Pinch a white bar at the front of the board | Raise or lower the board, with the model on it |
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
 | Close both fists around the model | Move them apart to explode, together to assemble. A sign shows how far. Open your hands to leave it there. Not while **Ruler** is on |
-| Point at a part, with the other fingers curled | It lights up and shows its name. Then tell Claude "make it red", "hide it" or "what is this?". It stays chosen for 20 seconds after you lower your hand. Not while **Ruler** is on, and not with controllers |
 | Poke **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
 | Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 10. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. Imported models also show their real size |
 | Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
