@@ -3,11 +3,11 @@
 // With tools/claude-bridge.mjs, Claude Code on the user's PC answers instead, and a pairing code replaces the key.
 const SDK = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.25.0/';
 const MODEL = 'claude-opus-5-6';
-const API_KEY = 'hologram-desk-claude-key', CODE_KEY = 'hologram-desk-bridge-code', LANG = 'hologram-desk-language', WAKE = 'hologram-desk-wake';
+const API_KEY = 'hologram-desk-claude-key', CODE_KEY = 'hologram-desk-bridge-code', LANG = 'hologram-desk-language', WAKE = 'hologram-desk-wake', PC_WAKE = 'hologram-desk-wake-pc';
 const MAX_TURNS = 20;              // then a new conversation starts, which keeps requests small
 const LISTEN_LIMIT = 15000;        // ms
 // Speech recognition often misspells "Claude". It must start the sentence, so talking about it does nothing.
-const WAKE_WORD = /^[\s¡¿]*(?:(?:oye|hola|hey|eh|ok|okay|vale)[\s,]+)?(?:claude?|cloude?|clod|clawd|klaude?|klod)(?![\p{L}])[\s,.:;!?¡¿]*/iu;
+const WAKE_WORD = /^[\s¡¿"“«.…-]*(?:(?:oye|oiga|hola|hey|ey|eh|a ver|ok|okay|vale)[\s,.!]+)?(?:[ckg]l(?:[aá]u|[oó]u?|aw)(?:d|t|th)?(?:[eéi]|io|ia)?)(?![\p{L}])[\s,.:;!?¡¿]*/iu;
 const WAKE_PAUSE = 1800, WAKE_WAIT = 6000;   // ms of silence that end a request, and to wait for one
 
 // What the app itself says, in Spanish. Claude's replies are already in the chosen language.
@@ -27,6 +27,7 @@ const SPANISH = {
   'Claude declined that request. Try saying it another way.': 'Claude rechazó esa petición. Prueba a decirlo de otra forma.',
   'I ran out of steps. Try a smaller change.': 'Me quedé sin pasos. Prueba con un cambio más pequeño.',
   'Your PC could not turn that into text. Try again.': 'Tu PC no pudo pasar eso a texto. Inténtalo otra vez.',
+  'I heard': 'He oído', 'Start with “Claude”.': 'Empieza por “Claude”.',
   'Thinking…': 'Pensando…', 'Done.': 'Hecho.', 'Stopped.': 'Detenido.', 'Listening…': 'Te escucho…', 'One moment…': 'Un momento…',
   'Say “Claude” and what to change.': 'Di “Claude” y lo que quieres cambiar.',
   'I did not hear anything. Press Talk and try again.': 'No te he oído. Pulsa Talk e inténtalo otra vez.',
@@ -190,7 +191,7 @@ export function createTalk({ desk, onChange, bridge = false }) {
   let language = localStorage.getItem(LANG) || 'es-ES';
   // Waiting for "Claude" keeps the microphone on, so it only happens in AR and can be turned off.
   // Without Whisper it starts off: on the Quest, the browser beeps every time it starts or stops listening.
-  let hears = false, ear = null, opening = null, earMode = 'off', earTurn = 0, onEar = null, clips = 0, hearing = Promise.resolve();
+  let hears = false, ear = null, opening = null, earMode = 'off', earTurn = 0, onEar = null, clips = 0, micBlocked = false, micTimer = 0, micAgain = 0, hearing = Promise.resolve();
   let wakeOn = localStorage.getItem(WAKE) === 'on', active = false, wake = null, wakeTimer = 0, wakeDelay = 400;
   const local = (text) => (language.startsWith('es') && SPANISH[text]) || text;
 
@@ -210,7 +211,7 @@ export function createTalk({ desk, onChange, bridge = false }) {
         const about = await callBridge('connect', code, {});
         client = { code };
         hears = about.hears === true && !!window.AudioWorkletNode;
-        wakeOn = localStorage.getItem(WAKE) ? localStorage.getItem(WAKE) === 'on' : hears;
+        wakeOn = hears ? localStorage.getItem(PC_WAKE) !== 'off' : localStorage.getItem(WAKE) === 'on';
         forgetConversation();
         if (remember) localStorage.setItem(KEY, code);
         set('idle', 'Connected to your PC. Press Talk and tell Claude what to change.');
@@ -454,11 +455,21 @@ export function createTalk({ desk, onChange, bridge = false }) {
 
   /* ------------------------------------------------- Whisper on the PC */
   function updateEar() {
-    const waiting = hears && wakeOn && active && !!client;
+    const waiting = hears && wakeOn && active && !!client && !micBlocked;
     if (recognition) return;                    // Talk is using the microphone
     if (waiting) {
       setEar(state === 'idle' ? 'wake' : 'off');
-      if (!ear && !opening) openEar().catch((err) => { active = false; set('idle', micProblem(err)); });
+      if (ear && !ear.stream.active) closeEar();          // the headset took the microphone away
+      if (ear?.context.state === 'suspended') ear.context.resume();
+      clearTimeout(micTimer);
+      micTimer = setTimeout(updateEar, 3000);             // check again, also after a failure while entering AR
+      if (!ear && !opening && performance.now() >= micAgain) {
+        openEar().catch((err) => {
+          micAgain = performance.now() + 2500;
+          micBlocked = err.name === 'NotAllowedError';
+          if (state === 'idle') set('idle', micProblem(err));
+        });
+      }
     } else {
       setEar('off');
       closeEar();
@@ -489,6 +500,7 @@ export function createTalk({ desk, onChange, bridge = false }) {
         };
         context.createMediaStreamSource(stream).connect(node).connect(context.destination);   // silent: it outputs nothing
         ear = { stream, context, node };
+        micBlocked = false;
         node.port.postMessage({ mode: earMode, turn: earTurn });
       } catch (err) {
         stream?.getTracks().forEach((t) => t.stop());
@@ -523,7 +535,9 @@ export function createTalk({ desk, onChange, bridge = false }) {
     catch (err) { problem = err.message; }
     if (turn !== earTurn || !client || talking !== recognition) return;
     if (recognition) return recognition.done(text.replace(WAKE_WORD, '').trim(), problem);
-    if (state !== 'idle' || !WAKE_WORD.test(text)) return;
+    if (state !== 'idle' || !text) return;
+    // Show what was heard, so a misheard name doesn't look like nothing happened.
+    if (!WAKE_WORD.test(text)) return set('idle', `${local('I heard')} “${text.length > 60 ? text.slice(0, 60) + '…' : text}”. ${local('Start with “Claude”.')}`);
     const request = text.replace(WAKE_WORD, '').trim();
     if (request) ask(request);
     else listenOnPc(true);                      // only "Claude": the next sentence is the request
@@ -550,6 +564,7 @@ export function createTalk({ desk, onChange, bridge = false }) {
     wait();
     setEar('talk', awake);
     set('listening', 'Listening…');
+    if (ear && !ear.stream.active) closeEar();
     if (!ear) openEar().catch((err) => r.done('', micProblem(err)));
   }
 
@@ -658,10 +673,12 @@ export function createTalk({ desk, onChange, bridge = false }) {
     set language(value) { language = value; localStorage.setItem(LANG, value); restartWake(); },
     get hears() { return hears; },
     get wake() { return wakeOn; },
-    set wake(on) { wakeOn = on; localStorage.setItem(WAKE, on ? 'on' : 'off'); restartWake(); },
+    set wake(on) { wakeOn = on; localStorage.setItem(hears ? PC_WAKE : WAKE, on ? 'on' : 'off'); restartWake(); },
     /** Call with true when AR starts and false when it ends: the wake word only works in AR. */
     setActive(on) {
       active = on;
+      micBlocked = false;
+      micAgain = 0;
       if (!on) { if (state !== 'idle') stop(); updateWake(); }
       else {
         wakeDelay = 400;
