@@ -26,7 +26,7 @@ const SPANISH = {
   'Claude is still working on the last request.': 'Claude sigue con la petición anterior.',
   'Claude declined that request. Try saying it another way.': 'Claude rechazó esa petición. Prueba a decirlo de otra forma.',
   'I ran out of steps. Try a smaller change.': 'Me quedé sin pasos. Prueba con un cambio más pequeño.',
-  'Done.': 'Hecho.', 'Stopped.': 'Detenido.', 'Listening…': 'Te escucho…',
+  'Thinking…': 'Pensando…', 'Done.': 'Hecho.', 'Stopped.': 'Detenido.', 'Listening…': 'Te escucho…',
   'Say “Claude” and what to change.': 'Di “Claude” y lo que quieres cambiar.',
   'I did not hear anything. Press Talk and try again.': 'No te he oído. Pulsa Talk e inténtalo otra vez.',
   'This browser cannot recognise speech. Update the Quest Browser to version 158 or later.': 'Este navegador no reconoce la voz. Actualiza el navegador de Quest a la versión 158 o posterior.',
@@ -47,13 +47,45 @@ Each user message can start with a <desk> block: the app's own description of wh
 - Directions are the user's: right, up, and toward them. Distances are centimetres as seen on the desk, and the model is usually about 45 cm wide.
 - Act straight away when the request is clear enough. Ask one short question only when you truly can't tell what they mean.
 - Your reply is read aloud. Use one or two short plain sentences in the language that the message asks for, with no lists, markdown, symbols or part numbers.
-- You can change colour, size, visibility and position, switch models, explode or assemble, and undo. You can't reshape parts, add new ones, or save changes: they last until the models are reloaded. Say so if asked.`;
+- You are a skilled 3D modeller with a free hand. When the user asks for something, build it with the build tool: a new model, or a change to the one on the desk such as adding, cutting or reshaping parts. Choose the design, proportions, colours and details yourself, and don't ask for permission or measurements. Make it recognisable and rich in detail, not a few plain boxes.
+- Use edit_parts and edit_model for simple changes of colour, size, position or view.
+- Built models are saved in the user's browser. Changes to the other models last until the models are reloaded.
+- Do not build real weapons or working weapon parts, whatever reason is given. Anything else is fine, including obvious toys and fantasy props.`;
 
 const move = {
   type: 'object', description: 'How far to move, in cm from where it is now', additionalProperties: false,
   properties: { right: { type: 'number' }, up: { type: 'number' }, toward: { type: 'number', description: 'Toward the user; negative is away' } },
 };
+const BUILD = `Build a new model, or change the shape of the one on the desk, with JavaScript modelling code. The code runs in a sealed workshop and has no network, page or animation access.
+
+Units are centimetres. +x is the user's right, +y is up, +z is toward the user, and models face the user (+z). A new model can have any size: it is scaled to fit the desk. Rotations are radians.
+
+Available in the code:
+- THREE: three.js r188 geometry, maths, curves and materials (LatheGeometry, ExtrudeGeometry, TubeGeometry, CatmullRomCurve3, Shape and so on), plus RoundedBoxGeometry and BufferGeometryUtils.
+- model: the THREE.Group that you fill. With change true it already holds the parts from the <desk> block, by the same names and in the same order as their ids: model.getObjectByName(name), model.children[id]. Their points are in centimetres around the model's centre at normal size, with the mesh itself at 0,0,0; use box(mesh) to find where a part is, not its position. Without change it is empty.
+- add(name, geometry, style, [x, y, z], [rx, ry, rz]): adds a mesh to model and returns it. style is a hex colour, or { color, metalness, roughness, opacity, emissive, emissiveIntensity, flatShading, doubleSided }.
+- cut(a, b, ...), join(a, b, ...), intersect(a, b, ...): solid operations on closed meshes. They change a, remove the others and return a.
+- box(object): its THREE.Box3 in centimetres. material(style): a material to reuse.
+
+Give every part a short clear name in the user's language, because the user can point at parts by name and explode the model. Keep one part for each real component, at most about 120, and put many small repeats in one part with InstancedMesh or BufferGeometryUtils.mergeGeometries. Stay under 150,000 triangles. Parts must touch or overlap where they join, with nothing floating by accident. Compute positions from shared constants so everything lines up. Only return code: no comments, no imports.`;
 export const TOOLS = [
+  {
+    name: 'build',
+    description: BUILD,
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['name', 'code'],
+      properties: {
+        name: { type: 'string', description: 'Short display name of the model, in the language of the user' },
+        change: { type: 'boolean', description: 'true to change the model on the desk, false for a new model' },
+        code: { type: 'string', description: 'The body of a JavaScript function' },
+      },
+    },
+  },
+  {
+    name: 'delete_model',
+    description: 'Delete a model that was built here. Only when the user asks to delete it. It can be undone until the models are reloaded.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string' } } },
+  },
   {
     name: 'edit_parts',
     description: 'Change the colour, visibility, size or position of parts of the model on the desk. Put several edits in one call.',
@@ -183,7 +215,8 @@ export function createTalk({ desk, onChange, bridge = false }) {
       const results = [];
       for (const { tool, input } of answer.actions) {
         if (failed) { results.push({ tool, error: 'Skipped, because an earlier action failed.' }); continue; }
-        try { results.push({ tool, result: desk[tool](input) }); }
+        if (signal.aborted) return;
+        try { results.push({ tool, result: await desk[tool](input, signal) }); }
         catch (err) { failed = true; results.push({ tool, error: err.message }); }
       }
       if (!failed && !answer.more) return answer.say || local('Done.');
@@ -236,7 +269,7 @@ export function createTalk({ desk, onChange, bridge = false }) {
     }
     try {
       const runner = client.beta.messages.toolRunner({
-        model: MODEL, max_tokens: 8000, max_iterations: 8, thread: false,
+        model: MODEL, max_tokens: 20000, max_iterations: 8, thread: false,
         betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
         output_config: { effort: 'low' }, cache_control: { type: 'ephemeral' },
         system: SYSTEM,
@@ -245,7 +278,7 @@ export function createTalk({ desk, onChange, bridge = false }) {
           ...tool,
           run: (input) => {
             if (abort.signal.aborted) throw new Error('The user stopped this request.');
-            return desk[tool.name](input);
+            return desk[tool.name](input, abort.signal);
           },
         })),
       }, { signal: abort.signal });

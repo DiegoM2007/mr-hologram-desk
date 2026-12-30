@@ -59,7 +59,11 @@ The panel's place is remembered. **Reset layout**, or holding the Meta button, b
 
 Say "make the rails red", "hide the laptop", "lift the left pad ten centimetres" or "undo that".
 Claude can change the colour, size, visibility and position of parts, switch models, and explode them.
-Changes last until you reload the models. They never touch the model files.
+
+It can also build: "build me a lighthouse on a rock", "add a sailing boat next to it", "cut a round hole in the tank".
+Claude writes modelling code, which `workshop.js` runs in a sealed worker with no access to the page, your data or the
+network. Built models are saved in that browser only, and clearing its site data deletes them. Changing one of the models
+in `models/` makes a copy. Colour and size changes to those models last until you reload them.
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/). Make a separate key for this page,
    with a low spending limit and an expiry date. Requests are billed to that account.

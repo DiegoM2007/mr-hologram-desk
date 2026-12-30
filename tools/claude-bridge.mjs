@@ -22,7 +22,7 @@ const LOCAL = process.argv.includes('--local');
 const PORT = Number(process.env.DESK_PORT) || 8443;
 const MODEL = process.env.DESK_MODEL || 'sonnet';
 const CLAUDE = process.env.DESK_CLAUDE || 'claude';      // a .mjs file here is a fake, for tests
-const REPLY_LIMIT = 90_000;                              // ms
+const REPLY_LIMIT = 300_000;                             // ms
 const MAX_BODY = 200_000;                                // bytes
 const MAX_WRONG = 10;                                    // wrong codes, then the bridge must be restarted
 
@@ -147,7 +147,7 @@ function serveFile(url, res) {
   let name;
   try { name = decodeURIComponent(url.pathname).slice(1) || 'index.html'; } catch { name = ''; }
   // Only the app itself, never the rest of this folder.
-  const allowed = name === 'index.html' || name === 'voice.js' || /^models\/(?!.*(^|\/)\.)[^\\:]+$/.test(name);
+  const allowed = name === 'index.html' || name === 'voice.js' || name === 'workshop.js' || /^models\/(?!.*(^|\/)\.)[^\\:]+$/.test(name);
   const file = path.join(ROOT, name);
   if (!allowed || !TYPES[path.extname(file)] || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
     res.writeHead(404).end('Not found');

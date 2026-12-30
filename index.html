@@ -145,7 +145,8 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
-import { createTalk } from './voice.js?v=4';   // raise v when voice.js changes, so caches never mix versions
+import { bake, build, saved as savedBuilds } from './workshop.js?v=1';   // raise v when workshop.js changes
+import { createTalk } from './voice.js?v=5';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -694,7 +695,7 @@ $('relock').addEventListener('click', async () => {
 });
 
 /** Centres and fits the model, then stores every part's rest position and outward offset. */
-function prepare(object, file, name) {
+function prepare(object, file, name, keepPlace = false) {
   const pivot = new THREE.Group();
   pivot.add(object);
   pivot.updateMatrixWorld(true);
@@ -771,9 +772,10 @@ function prepare(object, file, name) {
     return { mesh: info.mesh, home: info.mesh.position.clone(), offset, size: 1 };
   });
 
-  const fit = MODEL_RADIUS / R;
+  // A changed model is already in desk centimetres, so the parts that stay don't move.
+  const fit = keepPlace ? 0.01 : MODEL_RADIUS / R;
   pivot.scale.setScalar(fit);
-  pivot.position.copy(center).multiplyScalar(-fit);
+  if (!keepPlace) pivot.position.copy(center).multiplyScalar(-fit);
   const update = typeof object.userData.update === 'function' ? object.userData.update : null;
   return { file, name, pivot, parts, update, explodedRadius: explodedRadius * fit, accents: null, painted: [] };
 }
@@ -847,13 +849,15 @@ async function loadAll() {
         failed.push(`${file}: ${err.message}`);
       }
     }
+    fresh.push(...await loadBuilds(fresh));
     if (!fresh.length) throw new Error(failed[0] ?? 'manifest.json lists no models');
     const wanted = old.length ? keep : current.file;
     // Your own models first, by name.
-    const mine = (m) => m.file.startsWith('locked/');
+    const mine = (m) => !!m.build || m.file.startsWith('locked/');
     fresh.sort((x, y) => mine(y) - mine(x) || (mine(x) ? x.name.localeCompare(y.name) : 0));
     models = fresh;
-    ui.model.replaceChildren(...models.map((m) => new Option(m.name, m.file)));
+    undoStack = [];
+    listModels();
     ui.model.value = wanted;
     if (old.length) {
       show(Math.max(0, models.findIndex((m) => m.file === wanted)));
@@ -874,18 +878,126 @@ async function loadAll() {
 
 /* ------------------------------------------------------- edits by Claude */
 // Everything here runs on request, never in the frame loop.
-let undoStack = [], turnSaved = false, talkedAbout = null;
+let undoStack = [], turn = 0, talkedAbout = null;      // everything from one request is undone together
 
 function snapshot() {
-  if (turnSaved) return;
-  turnSaved = true;
+  if (undoStack.at(-1)?.turn === turn && undoStack.at(-1).model === current) return;
   undoStack.push({
-    model: current, posed: null,   // the placement, kept only when Claude changes it
+    turn, model: current, posed: null,   // the placement, kept only when Claude changes it
     parts: current.parts.map((p) => ({
       home: p.home.clone(), size: p.size, scale: p.mesh.scale.clone(), visible: p.mesh.visible, material: p.mesh.material,
     })),
   });
-  if (undoStack.length > 30) undoStack.shift();
+  if (undoStack.length > 60) undoStack.shift();
+}
+
+/* ----------------------------------------------------- models built by Claude */
+const listModels = () => ui.model.replaceChildren(...models.map((m) => new Option(m.name, m.file)));
+const lookOf = (material) => {
+  const m = [material].flat()[0];
+  return {
+    color: '#' + (m.color?.getHexString() ?? 'b8bcc4'), metalness: m.metalness ?? 0, roughness: m.roughness ?? 0.7, opacity: m.transparent ? m.opacity : 1,
+    emissive: m.emissive?.getHex() ? '#' + m.emissive.getHexString() : null, emissiveIntensity: m.emissiveIntensity ?? 1, flatShading: !!m.flatShading, doubleSided: m.side === THREE.DoubleSide,
+  };
+};
+/** The model on the desk, assembled, as plain shapes in centimetres around its centre. */
+function flatten() {
+  applyExplode(0);
+  holder.updateWorldMatrix(true, true);
+  const toRoot = holder.matrixWorld.clone().invert().premultiply(new THREE.Matrix4().makeScale(100, 100, 100)), matrix = new THREE.Matrix4();
+  const list = [];
+  current.parts.forEach(({ mesh, ref }, index) => {
+    if (!mesh.isMesh) return;
+    const textured = Object.values([mesh.material].flat()[0]).some((v) => v?.isTexture);
+    list.push({
+      ...bake(THREE, mesh, matrix.multiplyMatrices(toRoot, mesh.matrixWorld)), name: mesh.name || 'part ' + index, visible: mesh.visible,
+      look: lookOf(mesh.material), ref: ref ?? (textured ? { file: current.file, index } : null), index3d: index,
+    });
+  });
+  applyExplode(explodeNow);
+  return list;
+}
+/** `materials` holds the material to reuse for some parts, such as textured ones. */
+function assemble(record, materials) {
+  const group = new THREE.Group();
+  record.parts.forEach((p, i) => {
+    const g = new THREE.BufferGeometry(), { color, emissive, opacity, doubleSided, ...rest } = p.look;
+    g.setAttribute('position', new THREE.BufferAttribute(p.position, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(p.normal, 3));
+    if (p.uv) g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2));
+    g.setIndex(new THREE.BufferAttribute(p.index, 1));
+    const mesh = new THREE.Mesh(g, materials[i] ?? new THREE.MeshStandardMaterial({
+      color, ...rest, emissive: emissive ?? 0x000000, opacity, transparent: opacity < 1, side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+    }));
+    mesh.name = p.name;
+    mesh.visible = p.visible;
+    group.add(mesh);
+  });
+  const model = prepare(group, record.file, record.name, record.keepPlace);
+  record.parts.forEach((p, i) => { model.parts[i].ref = p.ref; });
+  model.build = { secret: record.secret };
+  return model;
+}
+/** Remembers the built model on the desk as it is now, in this browser only. */
+function keepBuild() {
+  if (!current?.build || current.build.secret) return;
+  const parts = flatten().map(({ index3d, ...p }) => p);
+  savedBuilds.put({ file: current.file, name: current.name, keepPlace: true, parts }).catch((err) => console.warn('Could not save the build:', err));
+}
+async function loadBuilds(others) {
+  const made = [];
+  for (const record of await savedBuilds.all().catch(() => [])) {
+    try {
+      const materials = record.parts.map(({ ref, look }) => {
+        const from = ref && others.find((m) => m.file === ref.file)?.parts[ref.index]?.mesh.material;
+        if (!from) return null;
+        const copy = [from].flat()[0].clone();
+        copy.color?.set(look.color);
+        return copy;
+      });
+      made.push(assemble(record, materials));
+    } catch (err) { console.error('Saved build failed:', record.name, err); }
+  }
+  return made;
+}
+/** Puts `add` in the list in place of `remove` (either can be missing) and shows a model. */
+function swapModels(remove, add, showing) {
+  const at = remove ? models.indexOf(remove) : -1;
+  if (at >= 0) models.splice(at, 1, ...(add ? [add] : []));
+  else if (add) models.unshift(add);
+  listModels();
+  show(Math.max(0, models.indexOf(showing)));
+  if (remove?.build && remove.file !== add?.file) savedBuilds.remove(remove.file).catch(() => {});
+}
+async function buildModel({ name, code, change = false }, signal) {
+  if (typeof code !== 'string' || !code.trim()) throw new Error('code must be the modelling code.');
+  if (change && current !== talkedAbout) throw new Error('The user switched models. The desk now has:\n' + describeDesk());
+  const base = change ? current : null, before = change ? flatten() : [];
+  const made = await build(code, before.map(({ ref, index3d, ...p }) => p));
+  if (signal?.aborted) throw new Error('The user stopped this request.');
+  if (loading || (base && base !== current)) throw new Error('The user switched models, so nothing was changed. The desk now has:\n' + describeDesk());
+  const replaced = base?.build ? base : null, shown = current;
+  let title = String(name || replaced?.name || (base ? base.name + ' 2' : 'My model')).trim().slice(0, 60);
+  for (let n = 2, plain = title; models.some((m) => m !== replaced && m.name.toLowerCase() === title.toLowerCase()); n++) title = `${plain} ${n}`;
+  const kept = made.map((p) => (p.source === null ? null : before[p.source]));
+  const model = assemble({
+    file: replaced?.file ?? 'build/' + crypto.randomUUID(), name: title, keepPlace: change,
+    secret: !!base && (base.build?.secret || base.file.startsWith('locked/')),
+    parts: made.map((p, i) => ({ ...p, ref: kept[i]?.ref ?? null })),
+  }, kept.map((k) => (k ? base.parts[k.index3d].mesh.material : null)));
+  undoStack.push({ turn, model, swap: { remove: model, add: replaced, showing: shown } });
+  swapModels(replaced, model, model);
+  keepBuild();
+  return 'Built. The desk now has:\n' + describeDesk();
+}
+function deleteModel({ name }) {
+  const model = models.find((m) => m.name.toLowerCase() === String(name).toLowerCase());
+  if (!model) throw new Error('No such model. Available: ' + models.map((m) => m.name).join(', '));
+  if (!model.build) throw new Error('Only models built here can be deleted.');
+  const shown = current, next = model === current ? models.find((m) => m !== model) : current;
+  undoStack.push({ turn, model: null, swap: { remove: null, add: model, showing: shown } });
+  swapModels(model, null, next);
+  return 'Deleted. The desk now has:\n' + describeDesk();
 }
 const _box = new THREE.Box3(), _size = new THREE.Vector3(), _toDesk = new THREE.Matrix4();
 function describeDesk() {
@@ -977,6 +1089,7 @@ function editParts({ edits }) {
     }
   }
   applyExplode(explodeNow);
+  keepBuild();
   return 'Done.';
 }
 function editModel({ model, size, move, explode, recenter }) {
@@ -995,10 +1108,11 @@ function editModel({ model, size, move, explode, recenter }) {
   return index >= 0 ? 'Done. The desk now has:\n' + describeDesk() : 'Done.';
 }
 function undoEdits({ all }) {
-  undoStack = undoStack.filter((s) => models.includes(s.model));
+  undoStack = undoStack.filter((s) => s.swap || models.includes(s.model));
   if (!undoStack.length) return 'There is nothing to undo.';
-  const steps = all ? undoStack.splice(0).reverse() : [undoStack.pop()];
+  const steps = all ? undoStack.splice(0).reverse() : undoStack.splice(undoStack.findIndex((s) => s.turn === undoStack.at(-1).turn)).reverse();
   for (const s of steps) {
+    if (s.swap) { swapModels(s.swap.remove, s.swap.add, s.swap.showing); keepBuild(); continue; }
     s.parts.forEach((old, i) => {
       const p = s.model.parts[i];
       p.home.copy(old.home);
@@ -1008,9 +1122,8 @@ function undoEdits({ all }) {
       p.mesh.material = old.material;
     });
   }
-  turnSaved = false;
   const first = steps.at(-1);
-  if (first.model !== current) show(models.indexOf(first.model));
+  if (!first.swap && first.model !== current) show(models.indexOf(first.model));
   const placed = steps.findLast((s) => s.posed)?.posed;
   if (placed) {
     targetScale = placed.scale;
@@ -1019,6 +1132,7 @@ function undoEdits({ all }) {
     setExplode(placed.explode);
   }
   applyExplode(explodeNow);
+  keepBuild();
   return 'Undone. The desk now has:\n' + describeDesk();
 }
 
@@ -1400,13 +1514,13 @@ if (bridge) {
 }
 const talk = createTalk({
   bridge,
-  desk: { state: describeDesk, beginTurn: () => { turnSaved = false; }, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
+  desk: { state: describeDesk, beginTurn: () => { turn++; }, build: buildModel, delete_model: deleteModel, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
   onChange: showTalk,
 });
 let shownCaption = null;
 function showTalk({ state, caption, connected }) {
   if (talkButton.label !== TALK_LABEL[state]) { talkButton.label = TALK_LABEL[state]; talkButton.redraw(); }
-  const text = state === 'thinking' ? 'Thinking… ' + caption : caption;
+  const text = state === 'thinking' ? talk.local('Thinking…') + ' ' + caption : caption;
   if (text !== shownCaption) { shownCaption = text; captionPlane.redraw(text); }
   $('reply').textContent = caption;
   $('reply').hidden = !caption;

@@ -1,13 +1,15 @@
 # MR Hologram Desk
 
-Static WebXR app: the app is `index.html`, and talking to Claude is `voice.js`. There is no build step. This repo and its site are **public**.
+Static WebXR app: the app is `index.html`, talking to Claude is `voice.js`, and
+`workshop.js` runs the modelling code that Claude writes. There is no build step. This repo and its site are **public**.
 
 - AR passthrough only. Never add a VR fallback.
 - Allocate nothing in the render loop.
 - Never put an API key in the repo, or ask for one: the user types it on the page. Test `voice.js` with a fake API.
 - `tools/claude-bridge.mjs` lets Claude Code on the user's PC answer instead of an API key. Keep it tool-less, for the
-  user's own use, and serving only `index.html`, `voice.js` and `models/`. Never print or commit its code or certificate.
-- When `voice.js` changes, raise `?v=` in its import in `index.html`.
+  user's own use, and serving only `index.html`, `voice.js`, `workshop.js` and `models/`. Never print or commit its code or certificate.
+- When `voice.js` or `workshop.js` changes, raise `?v=` in its import in `index.html`.
+- Code that Claude writes runs only in the sandboxed worker in `workshop.js`. Never run it in the page or on the PC.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.
 
 ## "Sync my models"
