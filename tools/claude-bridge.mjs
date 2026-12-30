@@ -61,6 +61,18 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(C
 const cwd = path.join(tmpdir(), 'mr-hologram-desk-bridge');
 mkdirSync(cwd, { recursive: true });
 
+// How much of the plan is used, as Claude Code reports it with each reply. Kept so it shows at the next start.
+const usageFile = path.join(PRIVATE, 'usage.json');
+let usage = null;
+try { usage = JSON.parse(readFileSync(usageFile, 'utf8')); } catch { /* no request yet */ }
+function noteUsage(windows) {
+  const pick = (w) => (Number.isFinite(w?.utilization) ? { used: w.utilization, resets: w.resetsAt * 1000 } : null);
+  const next = { session: pick(windows?.five_hour), week: pick(windows?.seven_day) };
+  if (!next.session && !next.week) return;
+  usage = next;
+  try { writeFileSync(usageFile, JSON.stringify(usage)); } catch { /* only for the next start */ }
+}
+
 let session = null;
 function startSession() {
   const args = ['-p', '--model', MODEL, '--effort', 'low', '--tools', '', '--safe-mode', '--strict-mcp-config',
@@ -89,6 +101,7 @@ function startSession() {
         if (m.apiKeySource && m.apiKeySource !== 'none') return fail('Claude Code is set to use an API key, so nothing was sent.');
         if (m.tools?.length) return fail('Claude Code started with tools, so nothing was sent.');
       }
+      if (m?.type === 'rate_limit_event') noteUsage(m.rate_limit_info?.unifiedWindows);
       if (m?.type !== 'result') continue;
       if (m.is_error) return fail(explain(String(m.result ?? m.subtype)));
       s.waiting?.resolve(String(m.result ?? ''));
@@ -177,7 +190,7 @@ async function handle(req, res) {
     if (url.pathname === '/claude/connect') {
       endSession();
       session = startSession();                     // warm, so the first request is quicker
-      return send(200, { ok: true });
+      return send(200, { ok: true, usage });
     }
     if (url.pathname !== '/claude/ask' || typeof body.text !== 'string') throw Object.assign(new Error('Bad request.'), { status: 400 });
     if (body.fresh && !session?.waiting) endSession();
@@ -186,9 +199,9 @@ async function handle(req, res) {
     try {
       const answer = await reply(body.text);
       done = true;
-      send(200, answer);
+      send(200, { ...answer, usage });
     } catch (err) { done = true; throw err; }
-  } catch (err) { send(err.status ?? 502, { error: err.message }); }
+  } catch (err) { send(err.status ?? 502, { error: err.message, ...(err.status === 401 || err.status === 429 ? {} : { usage }) }); }
 }
 
 /* ----------------------------------------------------------------- start */

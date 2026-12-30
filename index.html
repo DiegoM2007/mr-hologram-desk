@@ -127,10 +127,11 @@
           <label>Speech language <select id="language">
             <option value="es-ES">Español (España)</option><option value="es-MX">Español (México)</option><option value="en-US">English</option>
           </select></label>
-          <label class="check">Say “Claude” to talk in AR <input id="wake" type="checkbox"></label>
+          <label class="check">Say “Claude” to talk in AR (the Quest beeps) <input id="wake" type="checkbox"></label>
           <button id="forget" type="button">Remove API key</button>
         </form>
         <p id="reply" role="status" hidden></p>
+        <p id="usage" hidden></p>
       </div>
     </details>
   </div>
@@ -146,7 +147,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, saved as savedBuilds } from './workshop.js?v=1';   // raise v when workshop.js changes
-import { createTalk } from './voice.js?v=5';   // raise v when voice.js changes, so caches never mix versions
+import { createTalk } from './voice.js?v=6';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -373,6 +374,24 @@ const captionPlane = addPlane(0.292, BAR_H - 0.012, 0.066, bar.mesh.position.y, 
   wrapText(ctx, text, w, h);
 });
 
+// How much of Claude has been used: a list of { label, detail, used }, or one line of text.
+const METER_H = 0.042;
+const meter = addPlane(PANEL_W, METER_H, 0, -PANEL_H / 2 - 0.008 - METER_H / 2, 1, (ctx, w, h, items) => {
+  drawGlass(ctx, w, h);
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  if (typeof items === 'string') { ctx.fillStyle = '#fff'; fitText(ctx, items, w - 120, 40, 500); ctx.fillText(items, 60, h / 2); return; }
+  const wide = (w - 120 - 60 * (items.length - 1)) / items.length;
+  items.forEach(({ label, detail, used }, i) => {
+    const x = 60 + i * (wide + 60);
+    ctx.fillStyle = '#fff'; fitText(ctx, label, wide * 0.5, 38, 600); ctx.fillText(label, x, h * 0.36);
+    ctx.fillStyle = '#d2d2d8'; ctx.textAlign = 'right'; fitText(ctx, detail, wide * 0.48, 32, 400); ctx.fillText(detail, x + wide, h * 0.37); ctx.textAlign = 'left';
+    ctx.fillStyle = '#6b6c74'; ctx.beginPath(); ctx.roundRect(x, h * 0.64, wide, 16, 8); ctx.fill();
+    ctx.fillStyle = used >= 0.9 ? '#ff6961' : used >= 0.7 ? '#ffb340' : '#5fd38d';
+    ctx.beginPath(); ctx.roundRect(x, h * 0.64, Math.max(16, wide * Math.min(1, used)), 16, 8); ctx.fill();
+  });
+});
+meter.mesh.visible = false;
+
 const basic = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
 
 const slider = new THREE.Group();
@@ -393,7 +412,7 @@ slider.add(track, fill, fillEnd, knob);
 // The bar to pinch, shown while the panel is unlocked.
 const grabBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.004, 0.12, 6, 16), basic(0xffffff));
 grabBar.rotation.z = Math.PI / 2;
-grabBar.position.set(0, -PANEL_H / 2 - 0.014, 0.002);
+grabBar.position.set(0, -PANEL_H / 2 - 0.022 - METER_H, 0.002);
 grabBar.visible = false;
 panel.add(grabBar);
 
@@ -1518,7 +1537,30 @@ const talk = createTalk({
   onChange: showTalk,
 });
 let shownCaption = null;
-function showTalk({ state, caption, connected }) {
+let shownUsage = null;
+function showUsage(usage) {
+  const locale = talk.language, es = locale.startsWith('es');
+  let items = null;
+  if (usage?.spent !== undefined) items = `${es ? 'Gastado en esta visita: unos' : 'Spent this visit: about'} $${usage.spent.toFixed(2)}`;
+  else if (usage) {
+    const hour = { hour: '2-digit', minute: '2-digit' };
+    items = [[usage.session, es ? 'Sesión' : 'Session', hour], [usage.week, es ? 'Semana' : 'Week', { weekday: 'short', ...hour }]]
+      .filter(([w]) => w).map(([w, name, when]) => {
+        const over = Date.now() > w.resets, used = over ? 0 : w.used;      // that period has already ended
+        return { label: `${name} ${Math.round(used * 100)}%`, used, detail: over ? '' : (es ? 'hasta ' : 'until ') + new Date(w.resets).toLocaleString(locale, when) };
+      });
+  }
+  const key = JSON.stringify(items);
+  if (key === shownUsage) return;
+  shownUsage = key;
+  meter.mesh.visible = !!items;
+  $('usage').hidden = !items;
+  if (!items) return;
+  meter.redraw(items);
+  $('usage').textContent = typeof items === 'string' ? items : (es ? 'Uso de tu plan de Claude: ' : 'Your Claude plan: ') + items.map((i) => i.label + (i.detail ? ` (${i.detail})` : '')).join(' · ');
+}
+function showTalk({ state, caption, connected, usage }) {
+  showUsage(usage);
   if (talkButton.label !== TALK_LABEL[state]) { talkButton.label = TALK_LABEL[state]; talkButton.redraw(); }
   const text = state === 'thinking' ? talk.local('Thinking…') + ' ' + caption : caption;
   if (text !== shownCaption) { shownCaption = text; captionPlane.redraw(text); }

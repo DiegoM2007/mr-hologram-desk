@@ -74,9 +74,14 @@ The key stays in the page's memory, or in this browser if you tick **Remember on
 `api.anthropic.com`. Any code running on the page could read it, including `.js` models and the CDN scripts,
 so use a key you can revoke. Never put a key in this repo.
 
-In AR you can also just say "Claude" and then the change, for example "Claude, pinta el depósito de verde". This keeps
-the microphone on while you are in AR. Turn it off with **Say "Claude" to talk in AR**. Speech is Spanish unless you
-choose another language. **Exit AR** on the panel takes you back to the page.
+With **Say "Claude" to talk in AR** turned on, you can start a sentence with "Claude" instead of poking **Talk**, for
+example "Claude, pinta el depósito de verde". It is off at first, because it keeps restarting the browser's speech
+recognition and the Quest can beep each time. Speech is Spanish unless you choose another language. **Exit AR** on the
+panel takes you back to the page.
+
+The bar under the panel shows how much of Claude you have used, after the first reply. With an API key it is an estimate
+in dollars since you opened the page. With Claude Code on your PC it is the share of your plan's session and weekly limits,
+which also counts what you use elsewhere.
 
 Speech recognition needs Quest Browser 158 or later. The browser may send your voice to its own speech service.
 Replies are always shown on the panel, and read aloud if the browser has a voice.
