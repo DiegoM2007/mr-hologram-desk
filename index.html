@@ -574,7 +574,7 @@ function describe() {
   if (ruler.on) {
     const at = rulers.indexOf(ruler.selected) + 1;
     const title = at ? `Ruler ${at} of ${rulers.length}` : 'Rulers';
-    say(title, [title, rulers.length < MAX_RULERS ? 'Pinch with both hands to add one' : 'Delete one to add another']);
+    say(title, [title, at ? 'Pinch an end or the middle' : 'Poke New to add one']);
     return;
   }
   if (!current) return;
@@ -627,12 +627,29 @@ function selectRuler(chosen) {
 function deleteRuler() {
   const at = rulers.indexOf(ruler.selected);
   if (at < 0) return;
-  for (const h of hands) if (h.ruler === ruler.selected) h.ruler = null;
+  for (const h of hands) { if (h.ruler === ruler.selected) h.ruler = null; h.over = null; }
   ruler.selected.group.visible = false;
   spareRulers.push(...rulers.splice(at, 1));
   ruler.selected = rulers[Math.min(at, rulers.length - 1)] ?? null;
   strip.redraw();
   describe();
+}
+function addRuler() {
+  if (rulers.length >= MAX_RULERS) { say('Delete a ruler first', ['Delete one first', `${MAX_RULERS} rulers at most`]); return null; }
+  const made = spareRulers.pop();
+  made.text = '';
+  made.group.visible = true;
+  rulers.push(made);
+  return made;
+}
+/** A 20 cm ruler in front of the model, ready to be adjusted. */
+function newRuler() {
+  const made = addRuler();
+  if (!made) return;
+  const y = boardY + 0.08 + 0.05 * ((rulers.length - 1) % 5);
+  made.ends[0].set(-0.1, y, 0.14);
+  made.ends[1].set(0.1, y, 0.14);
+  selectRuler(made);
 }
 /** What a finger does on the second row: explode the model, or choose a ruler. */
 function slideTo(x) {
@@ -646,7 +663,8 @@ let listOpen = false;
 function showRows() {
   for (const b of mainButtons) b.mesh.visible = !listOpen;
   slider.visible = mainButtons[0].mesh.visible = mainButtons[1].mesh.visible = !listOpen && !ruler.on;
-  strip.mesh.visible = deleteButton.mesh.visible = !listOpen && ruler.on;
+  strip.mesh.visible = deleteButton.mesh.visible = newButton.mesh.visible = !listOpen && ruler.on;
+  nextButton.mesh.visible = !newButton.mesh.visible;
 }
 function openList(open) {
   listOpen = open;
@@ -658,7 +676,7 @@ function openList(open) {
   drawRows();
 }
 const listButton = addButton('Models', 0.089, ROW_Y[0], 0.1, BTN_H, () => openList(!listOpen));
-addButton('Next', INNER - 0.0325, ROW_Y[0], 0.065, BTN_H, nextModel);
+const nextButton = addButton('Next', INNER - 0.0325, ROW_Y[0], 0.065, BTN_H, nextModel);
 
 const mainButtons = [
   addButton('Assemble', -INNER + 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(0)),
@@ -691,7 +709,8 @@ const strip = addPlane(STRIP_W, BTN_H, STRIP_X, TRACK_Y, 2, (ctx, w, h) => {
   });
 });
 const deleteButton = addButton('Delete', INNER - 0.05, ROW_Y[1], 0.1, BTN_H, deleteRuler);
-strip.mesh.visible = deleteButton.mesh.visible = false;
+const newButton = addButton('New', INNER - 0.0325, ROW_Y[0], 0.065, BTN_H, newRuler);
+strip.mesh.visible = deleteButton.mesh.visible = newButton.mesh.visible = false;
 
 const resetButton = mainButtons.find((b) => b.label === 'Reset'), lockButton = mainButtons.find((b) => b.label === 'Unlock'), exitButton = mainButtons.at(-1);
 
@@ -1444,7 +1463,7 @@ function makeHand(index) {
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
-    gap: 1, ruler: null, end: -1, held: [new THREE.Vector3(), new THREE.Vector3()], before: new THREE.Vector3(), flat: 0, palm: new THREE.Vector3(), facing: new THREE.Vector3(),
+    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], flat: 0, palm: new THREE.Vector3(), facing: new THREE.Vector3(),
     mark: new THREE.Mesh(new THREE.RingGeometry(0.026, 0.03, 40), new THREE.MeshBasicMaterial({ color: 0x5fe3ff, side: THREE.DoubleSide, toneMapped: false })),
     cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
   };
@@ -1503,8 +1522,8 @@ function updateBody(dt) {
 function dropAll() {
   two.active = palms.active = false;
   palms.time = palms.flash = 0;
-  hands[0].ruler = hands[1].ruler = null;
-  hands[0].mark.visible = hands[1].mark.visible = false;
+  hands[0].ruler = hands[1].ruler = hands[0].over = hands[1].over = null;
+  hands[0].mark.visible = hands[1].mark.visible = guide.mesh.visible = false;
   hands[0].grabbing = hands[1].grabbing = false;
   hands[0].drag = hands[1].drag = null;
 }
@@ -1592,8 +1611,14 @@ function updatePalms(dt) {
   }
   // A ring grows on each palm while it is starting, and stays while it works.
   // It turns green when the explosion is locked.
-  palms.flash = Math.max(0, palms.flash - dt / 0.6);
+  palms.flash = Math.max(0, palms.flash - dt / 1.2);
   const size = palms.active ? 1 : palms.flash > 0 ? 1.15 : palms.time / PALM_HOLD * 0.6;
+  guide.mesh.visible = palms.active || palms.flash > 0 || palms.time > 0.08;
+  if (guide.mesh.visible && palms.flash === 0 && tracked) {
+    guide.mesh.position.addVectors(a.palm, b.palm).multiplyScalar(0.5);
+    guide.mesh.position.y += 0.17;
+    guide.mesh.quaternion.setFromRotationMatrix(_m.lookAt(camera.position, guide.mesh.position, desk.up));
+  }
   for (let i = 0; i < 2; i++) {
     const { mark, palm, facing } = hands[i];
     mark.visible = size > 0;
@@ -1605,6 +1630,18 @@ function updatePalms(dt) {
   }
 }
 const FORWARD = new THREE.Vector3(0, 0, 1);
+// Says what to do between the hands, while they do it.
+const guide = canvasPlane(0.2, 0.062, (ctx, w, h, [title, detail] = ['', '']) => {
+  drawGlass(ctx, w, h);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+  fitText(ctx, title, w - 60, 72, 650); ctx.fillText(title, w / 2, detail ? h * 0.36 : h / 2);
+  if (detail) { ctx.fillStyle = '#9be6ff'; fitText(ctx, detail, w - 60, 42, 500); ctx.fillText(detail, w / 2, h * 0.74); }
+});
+guide.text = '';
+guide.mesh.visible = false;
+guide.mesh.material.depthTest = false;
+guide.mesh.renderOrder = 13;
+scene.add(guide.mesh);
 
 /* Rulers: two ends that pinches place, with a mark every centimetre. They stay where they are, relative to the desk.
    All of them are made here, so that adding one during a gesture costs nothing. */
@@ -1632,32 +1669,49 @@ const spareRulers = Array.from({ length: MAX_RULERS }, () => {
   return { length: 0, text: '', ends: [new THREE.Vector3(), new THREE.Vector3()], line, glow, dots, label, group };
 });
 
-const END_REACH = 0.045, LINE_REACH = 0.04;      // how near a pinch takes an end, or the whole ruler (m)
-/** Takes the ruler under a fresh pinch: by one end, or by its middle. The hand's position is in desk coordinates. */
-function takeRuler(h, other) {
-  let best = 1, found = null, end = -1;
+const END_REACH = 0.08, LINE_REACH = 0.07;      // how near a hand must be to take an end, or the whole ruler (m)
+/** What this hand would take now: an end of a ruler (0 or 1), or all of it (2). It lights up before you pinch. */
+function findRuler(h) {
+  h.over = null;
+  if (h.ruler || !h.tracked || h.onPanel) return;
+  let best = 1;
   desk.worldToLocal(_v.copy(h.pos));
   for (let i = 0; i < rulers.length; i++) {
-    const { ends } = rulers[i], free = other.ruler !== rulers[i];
-    for (let e = 0; e < 2; e++) {
-      const near = _v.distanceTo(ends[e]) / END_REACH;
-      if (near < best && (free || other.end === 1 - e)) { best = near; found = rulers[i]; end = e; }
-    }
-    if (!free) continue;
-    // The ends win over the middle where both are in reach.
+    const { ends } = rulers[i], ease = rulers[i] === ruler.selected ? 0.7 : 1;      // the chosen one is easier to take
     _mid.copy(ends[1]).sub(ends[0]);
     const along = THREE.MathUtils.clamp(_w.copy(_v).sub(ends[0]).dot(_mid) / Math.max(_mid.lengthSq(), 1e-6), 0, 1);
-    const near = 0.5 + 0.5 * _w.copy(ends[0]).addScaledVector(_mid, along).distanceTo(_v) / LINE_REACH;
-    if (near < best) { best = near; found = rulers[i]; end = 2; }
+    const near = ease * _w.copy(ends[0]).addScaledVector(_mid, along).distanceTo(_v) / LINE_REACH;
+    if (near < best) { best = near; h.over = rulers[i]; h.overEnd = 2; }
+    // The last third at each side belongs to the ends, so short rulers work too.
+    const end = along < 0.5 ? 0 : 1, toEnd = ends[end].distanceTo(_v);
+    if (toEnd < END_REACH && (h.over === rulers[i] || ease * toEnd / END_REACH < best) && Math.min(along, 1 - along) < 0.34) {
+      best = Math.min(best, ease * toEnd / END_REACH); h.over = rulers[i]; h.overEnd = end;
+    }
   }
-  if (!found) return;
-  h.ruler = found;
+}
+/** Holds an end (0 or 1) or the whole ruler (2). It keeps its distance to the fingers, so taking it moves nothing. */
+function holdRuler(h, one, end) {
+  h.ruler = one;
   h.end = end;
-  if (end < 2) h.before.copy(found.ends[end]);
-  // The whole ruler follows the hand, turning too.
-  _q.copy(h.quat).invert();
-  for (let e = 0; e < 2; e++) desk.localToWorld(h.held[e].copy(found.ends[e])).sub(h.pos).applyQuaternion(_q);
-  selectRuler(found);
+  h.grip = h.gap;
+  desk.worldToLocal(_v.copy(h.pos));
+  for (let e = 0; e < 2; e++) h.held[e].copy(one.ends[e]).sub(_v);
+}
+function takeRuler(h, other) {
+  const same = other.ruler && (!h.over || h.over === other.ruler) ? other.ruler : null;
+  if (same) {
+    // The second hand takes the other end, wherever it pinches.
+    if (other.end === 2) {
+      desk.worldToLocal(_w.copy(other.pos));
+      desk.worldToLocal(_v.copy(h.pos));
+      const { ends } = same;
+      const straight = _w.distanceTo(ends[0]) + _v.distanceTo(ends[1]) <= _w.distanceTo(ends[1]) + _v.distanceTo(ends[0]);
+      holdRuler(other, same, straight ? 0 : 1);
+    }
+    holdRuler(h, same, 1 - other.end);
+  } else if (h.over) holdRuler(h, h.over, h.overEnd);
+  else return;
+  selectRuler(h.ruler);
 }
 function updateRulers(a, b, freshA, freshB, dt) {
   for (let i = 0; i < 2; i++) {
@@ -1665,41 +1719,40 @@ function updateRulers(a, b, freshA, freshB, dt) {
     if (!h.pinching || h.drag) h.ruler = null;
     else if (i ? freshB : freshA) takeRuler(h, hands[1 - i]);
   }
-  // Two free hands add a ruler. So does a second hand while the first has only just touched an end: rulers can share a corner.
-  if (a.pinching && b.pinching && !a.drag && !b.drag && (freshA || freshB) && !(a.ruler && b.ruler) && rulers.length < MAX_RULERS) {
-    const h = a.ruler ? a : b.ruler ? b : null;
-    const touched = h && h.end < 2 && h.before.distanceTo(h.ruler.ends[h.end]) < 0.03;
-    if (!h || touched) {
-      if (h) h.ruler.ends[h.end].copy(h.before);
-      const made = spareRulers.pop();
-      a.ruler = b.ruler = made;
-      a.end = 0; b.end = 1;
+  // Two hands away from every ruler add one between them.
+  if (a.pinching && b.pinching && !a.drag && !b.drag && (freshA || freshB) && !a.ruler && !b.ruler) {
+    const made = addRuler();
+    if (made) {
       desk.worldToLocal(made.ends[0].copy(a.pos));
       desk.worldToLocal(made.ends[1].copy(b.pos));
-      made.text = '';
-      made.group.visible = true;
-      rulers.push(made);
+      holdRuler(a, made, 0);
+      holdRuler(b, made, 1);
       selectRuler(made);
     }
   }
-  // Fingers that are opening shift the pinch, so a ruler only follows closed ones.
   const ease = 1 - Math.exp(-25 * dt);
   for (let i = 0; i < 2; i++) {
     const h = hands[i];
-    if (!h.ruler || !h.tracked || h.gap >= PINCH_ON + 0.006) continue;
-    const { ends } = h.ruler;
-    if (h.end < 2) ends[h.end].lerp(desk.worldToLocal(_v.copy(h.pos)), ease);
-    else for (let e = 0; e < 2; e++) ends[e].lerp(desk.worldToLocal(_v.copy(h.held[e]).applyQuaternion(h.quat).add(h.pos)), ease);
+    if (!h.ruler || !h.tracked) continue;
+    // Fingers that are opening shift the pinch: wait. A loose but steady pinch keeps working.
+    const opening = h.gap > h.grip + 0.006;
+    h.grip += (h.gap - h.grip) * (1 - Math.exp(-(h.gap < h.grip ? 30 : 3) * dt));
+    if (opening) continue;
+    desk.worldToLocal(_v.copy(h.pos));
+    for (let e = 0; e < 2; e++) if (h.end === 2 || h.end === e) h.ruler.ends[e].lerp(_w.copy(_v).add(h.held[e]), ease);
   }
 }
 const _w = new THREE.Vector3();
+const takes = (h, one, i) => (h.ruler ? h.ruler === one && (h.end === 2 || h.end === i) : h.over === one && (h.overEnd === 2 || h.overEnd === i));
 function showRuler(one) {
   const { ends, dots, line, glow, label } = one, lit = ruler.on && one === ruler.selected;
   one.length = ends[0].distanceTo(ends[1]);
   for (let i = 0; i < 2; i++) {
     dots[i].position.copy(ends[i]);
-    dots[i].scale.setScalar(lit ? 1.35 : 1);
-    dots[i].material.color.setHex(lit ? 0xffd60a : 0x5fe3ff);
+    // What a hand holds or could take is white and larger.
+    const near = ruler.on && (takes(hands[0], one, i) || takes(hands[1], one, i));
+    dots[i].scale.setScalar(near ? 2 : lit ? 1.35 : 1);
+    dots[i].material.color.setHex(near ? 0xffffff : lit ? 0xffd60a : 0x5fe3ff);
   }
   line.position.addVectors(ends[0], ends[1]).multiplyScalar(0.5);
   if (one.length > 0.0001) line.quaternion.setFromUnitVectors(FORWARD, _v.copy(ends[1]).sub(ends[0]).divideScalar(one.length));
@@ -1714,7 +1767,16 @@ function showRuler(one) {
 }
 const lengthText = (m) => (m >= 1 ? m.toLocaleString(talk.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m'
   : (m * 100).toLocaleString(talk.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' cm');
-// The text is drawn here, outside the render loop.
+// The texts are drawn here, outside the render loop.
+setInterval(() => {
+  if (!guide.mesh.visible) return;
+  const es = talk.language.startsWith('es'), percent = Math.round(explodeTarget * 100) + ' %';
+  const lines = palms.flash > 0 ? [es ? `Fijado: ${percent}` : `Locked: ${percent}`, es ? 'Ya puedes apartar las manos' : 'You can take your hands away']
+    : palms.active ? [es ? `Explotar: ${percent}` : `Explode: ${percent}`, es ? 'Separa o junta. Quédate quieto para fijar' : 'Apart or together. Hold still to lock']
+      : [es ? 'Espera…' : 'Wait…', es ? 'Palmas enfrentadas' : 'Palms facing each other'];
+  const text = lines.join();
+  if (text !== guide.text) { guide.text = text; guide.redraw(lines); }
+}, 60);
 setInterval(() => rulers.forEach((one, i) => {
   // Files keep their real size in metres. Models built here only have their size on the desk.
   const real = current && !current.build && !current.file.endsWith('.js') ? one.length / (current.pivot.scale.x * holder.scale.x) : 0;
@@ -1818,8 +1880,10 @@ function updateGestures(dt) {
   updatePalms(dt);
 
   // The bars at the front of the board come before the model, which can reach over them.
-  if (!hadA && a.pinching && a.tracked && !two.active && nearLift(a)) startLift(a);
-  if (!hadB && b.pinching && b.tracked && !two.active && nearLift(b)) startLift(b);
+  // With the ruler on, a ruler in reach comes before both.
+  if (ruler.on) { findRuler(a); findRuler(b); }
+  if (!hadA && a.pinching && a.tracked && !two.active && !(ruler.on && a.over) && nearLift(a)) startLift(a);
+  if (!hadB && b.pinching && b.tracked && !two.active && !(ruler.on && b.over) && nearLift(b)) startLift(b);
   updateLift(a);
   updateLift(b);
 
