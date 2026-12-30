@@ -146,8 +146,8 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
-import { bake, build, saved as savedBuilds } from './workshop.js?v=1';   // raise v when workshop.js changes
-import { createTalk } from './voice.js?v=8';   // raise v when voice.js changes, so caches never mix versions
+import { bake, build, pack, unpack, saved as savedBuilds } from './workshop.js?v=2';   // raise v when workshop.js changes
+import { createTalk } from './voice.js?v=9';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -250,29 +250,56 @@ const desk = new THREE.Group();
 desk.position.set(0, DESK_HEIGHT, -DESK_DISTANCE);
 scene.add(desk);
 
+// While Claude works the ring turns faster and light rises from it. `work` goes from 0 to 1.
+const spin = { value: 0 }, work = { value: 0 }, reveal = { value: 0 };
+let working = false;
 const ring = new THREE.Mesh(
   new THREE.PlaneGeometry(0.5, 0.5),
   new THREE.ShaderMaterial({
     ...GLOW, side: THREE.DoubleSide,
-    uniforms: { time, color: { value: new THREE.Color(0x49d6ff) } },
+    uniforms: { time, spin, work, color: { value: new THREE.Color(0x49d6ff) } },
     vertexShader: 'varying vec2 p; void main() { p = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `
-      uniform float time; uniform vec3 color; varying vec2 p;
+      uniform float time, spin, work; uniform vec3 color; varying vec2 p;
       float band(float r, float at, float w) { return 1.0 - smoothstep(0.0, w, abs(r - at)); }
       void main() {
         float r = length(p), a = atan(p.y, p.x);
         float main_ = band(r, 0.82, 0.018);
         float halo = band(r, 0.82, 0.17) * 0.28;
-        float dash = band(r, 0.70, 0.014) * smoothstep(0.1, 0.25, sin(a * 24.0 + time * 0.8)) * 0.7;
-        float arc = band(r, 0.92, 0.012) * smoothstep(0.2, 0.3, sin(a * 3.0 - time * 0.5)) * 0.8;
+        float dash = band(r, 0.70, 0.014) * smoothstep(0.1, 0.25, sin(a * 24.0 + spin)) * 0.7;
+        float arc = band(r, 0.92, 0.012) * smoothstep(0.2, 0.3, sin(a * 3.0 - spin * 0.6)) * 0.8;
         float fill = (1.0 - smoothstep(0.0, 0.8, r)) * 0.10;
-        gl_FragColor = vec4(color, (main_ + halo + dash + arc + fill) * (0.88 + 0.12 * sin(time * 1.6)));
+        float sweep = band(r, 0.82, 0.06) * pow(fract((a - spin) / 6.2831853), 5.0) * work * 1.6;
+        gl_FragColor = vec4(color + sweep * 0.3, (main_ + halo + dash + arc + fill + sweep) * (0.88 + 0.12 * sin(time * 1.6)));
       }`,
   }),
 );
 ring.rotation.x = -Math.PI / 2;
 ring.position.y = -0.27;
 desk.add(ring);
+const RISE = 0.46;
+const beam = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.205, 0.205, RISE, 64, 1, true),
+  new THREE.ShaderMaterial({
+    ...GLOW, side: THREE.DoubleSide,
+    uniforms: { spin, work, reveal, color: { value: new THREE.Color(0x49d6ff) } },
+    vertexShader: 'varying vec2 p; void main() { p = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform float spin, work, reveal; uniform vec3 color; varying vec2 p;
+      void main() {
+        float line = 1.0 - smoothstep(0.0, 0.07, abs(fract(p.y * 3.0 - spin / 6.2831853) - 0.5));
+        float haze = (1.0 - p.y) * (1.0 - p.y) * 0.10;
+        float light = (line * 0.55 * (1.0 - p.y) + haze) * work;
+        // A new model arrives with one bright line that goes from the bottom to the top.
+        float up = 1.0 - reveal;
+        light += (1.0 - smoothstep(0.0, 0.05, abs(p.y - up))) * reveal * 1.6;
+        gl_FragColor = vec4(color, light);
+      }`,
+  }),
+);
+beam.position.y = ring.position.y + RISE / 2;
+beam.visible = false;
+desk.add(beam);
 
 /* ----------------------------------------------------------- pokeable panel */
 // One glass window with four rows, and a bar for Claude below it. All sizes are in metres.
@@ -887,6 +914,7 @@ async function loadAll() {
       describe();
     }
     if (failed.length) say('Could not load ' + failed.join('; '));
+    if (old.length && talk.keeps) matchBuilds();        // Reload also looks for models made on another device
   } catch (err) {
     console.error(err);
     say('Load failed. ' + err.message);
@@ -957,24 +985,118 @@ function assemble(record, materials) {
   model.build = { secret: record.secret };
   return model;
 }
-/** Remembers the built model on the desk as it is now, in this browser only. */
+/** Remembers the built model on the desk as it is now: in this browser, and on the PC when connected to it. */
 function keepBuild() {
   if (!current?.build || current.build.secret) return;
   const parts = flatten().map(({ index3d, ...p }) => p);
-  savedBuilds.put({ file: current.file, name: current.name, keepPlace: true, parts }).catch((err) => console.warn('Could not save the build:', err));
+  keepRecord({ file: current.file, name: current.name, keepPlace: true, time: Date.now(), parts });
+}
+function keepRecord(record) {
+  savedBuilds.forgetGone(record.file);
+  savedBuilds.put(record).then(() => sendSoon(record.file)).catch((err) => console.warn('Could not save the build:', err));
+}
+function forgetBuild(model) {
+  if (model.build.secret) return;
+  const when = Date.now();
+  savedBuilds.markGone(model.file, when);
+  // The record stays in memory, in case the deletion is undone.
+  model.build.kept = savedBuilds.get(model.file).then((record) => savedBuilds.remove(model.file).then(() => record)).catch(() => null);
+  model.build.kept.then(() => sendSoon(model.file));
+}
+
+/* The PC's copy. The browser always has its own, so nothing is lost while the PC is off. */
+const toSend = new Set();
+let sendTimer = 0, sending = Promise.resolve();
+const buildId = (file) => encodeURIComponent(file.slice(6));      // without "build/"
+function sendSoon(file) {
+  if (!bridge) return;
+  toSend.add(file);
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => {                                  // several changes in a row are sent once
+    if (!talk.keeps) return;                                      // it is sent at the next connection
+    const files = [...toSend];
+    toSend.clear();
+    sending = sending.then(async () => { for (const file of files) await sendBuild(file); }).catch((err) => {
+      console.warn('The PC did not save a build:', err);
+      shownCaption = talk.local('Your PC could not save that model. It is still in this browser, and will be sent when you connect again.');
+      captionPlane.redraw(shownCaption);
+    });
+  }, 1200);
+}
+async function sendBuild(file) {
+  const when = savedBuilds.gone()[file];
+  if (when) {
+    await talk.pc(`builds/delete?id=${buildId(file)}&time=${when}`);
+    if (savedBuilds.gone()[file] === when) savedBuilds.forgetGone(file);
+    return;
+  }
+  const record = await savedBuilds.get(file);
+  if (record) await talk.pc(`builds/put?id=${buildId(file)}&time=${record.time}`, pack(record));
+}
+/** Makes the browser and the PC hold the same builds. The newest version of each one wins. */
+function matchBuilds() {
+  sending = sending.then(async () => {
+    while (loading) await new Promise((r) => setTimeout(r, 200));
+    const { kept, deleted } = await talk.pc('builds/list'), here = new Map(), mineGone = savedBuilds.gone();
+    for (const record of await savedBuilds.all()) {
+      if (!record.time) await savedBuilds.put(Object.assign(record, { time: 1 }));     // from before builds had a date
+      here.set(record.file, record.time);
+    }
+    for (const file of new Set([...here.keys(), ...Object.keys(mineGone), ...Object.keys(kept).map((id) => 'build/' + id)])) {
+      const id = file.slice(6), mine = here.get(file) ?? 0, theirs = kept[id] ?? 0;
+      try {
+        if (mineGone[file] >= theirs) await sendBuild(file);
+        else if ((deleted[id] ?? 0) >= Math.max(mine, theirs)) { await savedBuilds.remove(file); dropBuild(file); }
+        else if (mine > theirs) await sendBuild(file);
+        else if (theirs > mine) await fetchBuild(file, theirs);
+      } catch (err) { console.warn('Could not match a build with the PC:', file, err); }
+    }
+  }).catch((err) => console.warn('Could not match the builds with the PC:', err));
+  return sending;
+}
+async function fetchBuild(file, time) {
+  const record = Object.assign(unpack(await talk.pc(`builds/get?id=${buildId(file)}`)), { file, time });
+  const model = assemble(record, reuseMaterials(record, models)), old = models.find((m) => m.file === file);
+  await savedBuilds.put(record);
+  savedBuilds.forgetGone(file);
+  const shown = current;
+  if (old) { dropUndo(old); models.splice(models.indexOf(old), 1, model); } else models.unshift(model);
+  listModels();
+  if (shown === old) show(models.indexOf(model));
+  else relist(shown);
+}
+function dropBuild(file) {
+  const old = models.find((m) => m.file === file), shown = current;
+  if (!old || models.length < 2) return;
+  dropUndo(old);
+  models.splice(models.indexOf(old), 1);
+  listModels();
+  if (shown === old) show(0);
+  else relist(shown);
+}
+const dropUndo = (model) => { undoStack = undoStack.filter((s) => s.model !== model && s.swap?.add !== model && s.swap?.remove !== model); };
+/** The list changed, but the same model stays on the desk. */
+function relist(shown) {
+  ui.model.value = shown.file;
+  page = Math.floor(models.indexOf(shown) / perPage());
+  drawRows();
+  describe();
+}
+/** Textured parts take their material from the model they came from. */
+function reuseMaterials(record, others) {
+  return record.parts.map(({ ref, look }) => {
+    const from = ref && others.find((m) => m.file === ref.file)?.parts[ref.index]?.mesh.material;
+    if (!from) return null;
+    const copy = [from].flat()[0].clone();
+    copy.color?.set(look.color);
+    return copy;
+  });
 }
 async function loadBuilds(others) {
   const made = [];
   for (const record of await savedBuilds.all().catch(() => [])) {
     try {
-      const materials = record.parts.map(({ ref, look }) => {
-        const from = ref && others.find((m) => m.file === ref.file)?.parts[ref.index]?.mesh.material;
-        if (!from) return null;
-        const copy = [from].flat()[0].clone();
-        copy.color?.set(look.color);
-        return copy;
-      });
-      made.push(assemble(record, materials));
+      made.push(assemble(record, reuseMaterials(record, others)));
     } catch (err) { console.error('Saved build failed:', record.name, err); }
   }
   return made;
@@ -986,13 +1108,18 @@ function swapModels(remove, add, showing) {
   else if (add) models.unshift(add);
   listModels();
   show(Math.max(0, models.indexOf(showing)));
-  if (remove?.build && remove.file !== add?.file) savedBuilds.remove(remove.file).catch(() => {});
+  if (remove?.build && remove.file !== add?.file) forgetBuild(remove);
+  // A deletion was undone.
+  if (add?.build?.kept) { add.build.kept.then((record) => { if (record && models.includes(add)) keepRecord({ ...record, time: Date.now() }); }); add.build.kept = null; }
 }
 async function buildModel({ name, code, change = false }, signal) {
   if (typeof code !== 'string' || !code.trim()) throw new Error('code must be the modelling code.');
   if (change && current !== talkedAbout) throw new Error('The user switched models. The desk now has:\n' + describeDesk());
   const base = change ? current : null, before = change ? flatten() : [];
-  const made = await build(code, before.map(({ ref, index3d, ...p }) => p));
+  stage = 'Building…';
+  showWork();
+  let made;
+  try { made = await build(code, before.map(({ ref, index3d, ...p }) => p)); } finally { stage = 'Thinking…'; showWork(); }
   if (signal?.aborted) throw new Error('The user stopped this request.');
   if (loading || (base && base !== current)) throw new Error('The user switched models, so nothing was changed. The desk now has:\n' + describeDesk());
   const replaced = base?.build ? base : null, shown = current;
@@ -1007,6 +1134,8 @@ async function buildModel({ name, code, change = false }, signal) {
   undoStack.push({ turn, model, swap: { remove: model, add: replaced, showing: shown } });
   swapModels(replaced, model, model);
   keepBuild();
+  holder.scale.setScalar(targetScale * (change ? 0.85 : 0.05));      // it grows into place
+  reveal.value = 1;
   return 'Built. The desk now has:\n' + describeDesk();
 }
 function deleteModel({ name }) {
@@ -1395,6 +1524,10 @@ renderer.setAnimationLoop((now, frame) => {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
   time.value = (now / 1000) % 1000;
+  work.value += ((working ? 1 : 0) - work.value) * (1 - Math.exp(-4 * dt));
+  spin.value = (spin.value + dt * (0.8 + 4.2 * work.value)) % (Math.PI * 200);
+  reveal.value = Math.max(0, reveal.value - dt / 0.6);
+  beam.visible = work.value > 0.004 || reveal.value > 0;
 
   for (let i = 0; i < buttons.length; i++) buttons[i].hover = false;
   if (frame) {
@@ -1421,7 +1554,7 @@ renderer.setAnimationLoop((now, frame) => {
   grabBar.material.color.setHex(hands[0].drag === panel || hands[1].drag === panel ? 0x5fe3ff : 0xffffff);
   holder.position.lerp(targetPos, ease);
   holder.quaternion.slerp(targetQuat, ease);
-  holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x, targetScale, ease));
+  holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x, targetScale, reveal.value > 0 ? 1 - Math.exp(-7 * dt) : ease));
 
   if (current) {
     if (explodeNow !== explodeTarget) {
@@ -1534,7 +1667,7 @@ if (bridge) {
 const talk = createTalk({
   bridge,
   desk: { state: describeDesk, beginTurn: () => { turn++; }, build: buildModel, delete_model: deleteModel, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
-  onChange: showTalk,
+  onChange: showTalk, onConnect: () => matchBuilds(),
 });
 let shownCaption = null;
 let shownUsage = null;
@@ -1559,13 +1692,37 @@ function showUsage(usage) {
   meter.redraw(items);
   $('usage').textContent = typeof items === 'string' ? items : (es ? 'Uso de tu plan de Claude: ' : 'Your Claude plan: ') + items.map((i) => i.label + (i.detail ? ` (${i.detail})` : '')).join(' · ');
 }
+/* The light on the ring and the seconds on the panel. Quick changes finish before either appears. */
+let stage = 'Thinking…', workFrom = 0, workTimer = 0, asked = '';
+function showWork() {
+  if (!workFrom) return;
+  const seconds = Math.floor((performance.now() - workFrom) / 1000);
+  working = performance.now() - workFrom >= 1500;
+  const text = talk.local(stage) + (working ? ` ${seconds} s` : '') + ' ' + asked;
+  if (text !== shownCaption) { shownCaption = text; captionPlane.redraw(text); }
+}
+function startWork(caption) {
+  asked = caption;
+  if (workFrom) return;
+  workFrom = performance.now();
+  stage = 'Thinking…';
+  workTimer = setInterval(showWork, 500);
+}
+function endWork() {
+  clearInterval(workTimer);
+  workFrom = 0;
+  working = false;
+}
 function showTalk({ state, caption, connected, usage }) {
   showUsage(usage);
   $('wake').checked = talk.wake;
   $('wake-note').hidden = talk.hears;
   if (talkButton.label !== TALK_LABEL[state]) { talkButton.label = TALK_LABEL[state]; talkButton.redraw(); }
-  const text = state === 'thinking' ? talk.local('Thinking…') + ' ' + caption : caption;
-  if (text !== shownCaption) { shownCaption = text; captionPlane.redraw(text); }
+  if (state === 'thinking') { startWork(caption); showWork(); }
+  else {
+    endWork();
+    if (caption !== shownCaption) { shownCaption = caption; captionPlane.redraw(caption); }
+  }
   $('reply').textContent = caption;
   $('reply').hidden = !caption;
   $('connect').hidden = connected;

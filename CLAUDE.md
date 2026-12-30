@@ -9,6 +9,8 @@ Static WebXR app: the app is `index.html`, talking to Claude is `voice.js`, and
 - `tools/claude-bridge.mjs` lets Claude Code on the user's PC answer instead of an API key. Keep it tool-less, for the
   user's own use, and serving only `index.html`, `voice.js`, `workshop.js` and `models/`. Never print or commit its code or certificate.
   With whisper.cpp it also turns speech into text. Keep Whisper on 127.0.0.1, and never save or log recordings or what was heard.
+  It keeps the user's built models in the folder named in `.private/bridge/builds.txt`. It may only touch files there that are named
+  by a build's id, and it moves deleted ones to `deleted/`. Never put those models in the repo.
 - When `voice.js` or `workshop.js` changes, raise `?v=` in its import in `index.html`.
 - Code that Claude writes runs only in the sandboxed worker in `workshop.js`. Never run it in the page or on the PC.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.

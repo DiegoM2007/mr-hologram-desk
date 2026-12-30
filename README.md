@@ -62,7 +62,8 @@ Claude can change the colour, size, visibility and position of parts, switch mod
 
 It can also build: "build me a lighthouse on a rock", "add a sailing boat next to it", "cut a round hole in the tank".
 Claude writes modelling code, which `workshop.js` runs in a sealed worker with no access to the page, your data or the
-network. Built models are saved in that browser only, and clearing its site data deletes them. Changing one of the models
+network. Built models are saved in that browser only, and clearing its site data deletes them, unless
+you use your PC (see [Your models on your PC](#your-models-on-your-pc)). Changing one of the models
 in `models/` makes a copy. Colour and size changes to those models last until you reload them.
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/). Make a separate key for this page,
@@ -110,6 +111,13 @@ headset's browser. Then the Quest doesn't beep, saying "Claude" is on from the s
 
 While you are in AR with "Claude" turned on, each sentence the microphone picks up goes to the PC to check for the word.
 Recordings are never saved, and only what follows "Claude" is sent to Claude.
+
+#### Your models on your PC
+
+The bridge also keeps the models you build on the PC, so they survive clearing the browser and show up on every device that
+connects to it. They go in `.private/builds`, or in the folder named in `.private/bridge/builds.txt` or `DESK_BUILDS`.
+The browser keeps its own copy too. Both sides are matched when you connect or press **Reload**, and the newest version wins.
+Deleted models move to the `deleted` folder there, which is never emptied. Claude itself can't reach these files.
 
 ## Run locally
 

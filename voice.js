@@ -28,7 +28,8 @@ const SPANISH = {
   'I ran out of steps. Try a smaller change.': 'Me quedé sin pasos. Prueba con un cambio más pequeño.',
   'Your PC could not turn that into text. Try again.': 'Tu PC no pudo pasar eso a texto. Inténtalo otra vez.',
   'I heard': 'He oído', 'Start with “Claude”.': 'Empieza por “Claude”.',
-  'Thinking…': 'Pensando…', 'Done.': 'Hecho.', 'Stopped.': 'Detenido.', 'Listening…': 'Te escucho…', 'One moment…': 'Un momento…',
+  'Your PC could not save that model. It is still in this browser, and will be sent when you connect again.': 'Tu PC no pudo guardar ese modelo. Sigue en este navegador y se enviará cuando vuelvas a conectar.',
+  'Building…': 'Construyendo…', 'Thinking…': 'Pensando…', 'Done.': 'Hecho.', 'Stopped.': 'Detenido.', 'Listening…': 'Te escucho…', 'One moment…': 'Un momento…',
   'Say “Claude” and what to change.': 'Di “Claude” y lo que quieres cambiar.',
   'I did not hear anything. Press Talk and try again.': 'No te he oído. Pulsa Talk e inténtalo otra vez.',
   'This browser cannot recognise speech. Update the Quest Browser to version 158 or later.': 'Este navegador no reconoce la voz. Actualiza el navegador de Quest a la versión 158 o posterior.',
@@ -181,7 +182,7 @@ export const TOOLS = [
  * bridge: true when the page comes from tools/claude-bridge.mjs.
  * onChange({ state, caption, connected }) runs whenever something visible changes.
  */
-export function createTalk({ desk, onChange, bridge = false }) {
+export function createTalk({ desk, onChange, onConnect = () => {}, bridge = false }) {
   const KEY = bridge ? CODE_KEY : API_KEY;
   let client = null, betaTool = null;
   let state = 'idle', caption = '';
@@ -209,12 +210,13 @@ export function createTalk({ desk, onChange, bridge = false }) {
       if (bridge) {
         const code = key.replace(/\D/g, '');
         const about = await callBridge('connect', code, {});
-        client = { code };
+        client = { code, keeps: about.keeps === true };
         hears = about.hears === true && !!window.AudioWorkletNode;
         wakeOn = hears ? localStorage.getItem(PC_WAKE) !== 'off' : localStorage.getItem(WAKE) === 'on';
         forgetConversation();
         if (remember) localStorage.setItem(KEY, code);
         set('idle', 'Connected to your PC. Press Talk and tell Claude what to change.');
+        if (client.keeps) onConnect();
         return true;
       }
       if (/^\d{4}\s?\d{4}$/.test(key.trim())) {
@@ -260,6 +262,7 @@ export function createTalk({ desk, onChange, bridge = false }) {
       if (signal?.aborted) throw err;
       throw new Error('Could not reach your PC. Is the bridge still running there?');
     }
+    if (res.ok && res.headers.get('content-type') === 'application/octet-stream') return res.arrayBuffer();
     const data = await res.json().catch(() => ({}));
     if (data.usage) usage = data.usage;
     if (!res.ok) throw new Error(data.error ?? 'Your PC returned an error.');
@@ -686,6 +689,9 @@ export function createTalk({ desk, onChange, bridge = false }) {
       }
     },
     local,
+    /** Whether the PC keeps built models, and how the page sends and fetches them. */
+    get keeps() { return !!client?.keeps; },
+    pc: (what, body = {}) => callBridge(what, client?.code ?? '', body),
     get history() { return history; },
   };
 }

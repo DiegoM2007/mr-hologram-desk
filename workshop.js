@@ -217,8 +217,45 @@ function shelf(mode, action) {
     };
   });
 }
+const GONE = 'hologram-desk-deleted';                  // { file: when it was deleted }, until the PC knows
+const gone = () => { try { return JSON.parse(localStorage.getItem(GONE)) ?? {}; } catch { return {}; } };
+const setGone = (list) => { if (Object.keys(list).length) localStorage.setItem(GONE, JSON.stringify(list)); else localStorage.removeItem(GONE); };
 export const saved = {
   all: () => shelf('readonly', (s) => s.getAll()),
+  get: (file) => shelf('readonly', (s) => s.get(file)),
   put: (record) => shelf('readwrite', (s) => s.put(record)),
   remove: (file) => shelf('readwrite', (s) => s.delete(file)),
+  gone,
+  markGone(file, when) { const list = gone(); list[file] = when; setGone(list); },
+  forgetGone(file) { const list = gone(); delete list[file]; setGone(list); },
 };
+
+/* ---------------------------------------------- one build as a file, for the PC */
+const MAGIC = 0x31424448;                               // "HDB1"
+const ARRAYS = [['position', Float32Array, 3], ['normal', Float32Array, 3], ['uv', Float32Array, 2], ['index', Uint32Array, 3]];
+/** The start of the file, the length of a JSON header, the header, then all the arrays one after another. */
+export function pack({ file, name, keepPlace, time, parts }) {
+  const arrays = [], head = { file, name, keepPlace, time, parts: parts.map(({ name, visible, look, ref, ...p }) => {
+    const sizes = ARRAYS.map(([key]) => { if (p[key]) arrays.push(p[key]); return p[key]?.length ?? 0; });
+    return { name, visible, look, ref, sizes };
+  }) };
+  const text = new TextEncoder().encode(JSON.stringify(head)), pad = -text.length & 3;
+  return new Blob([new Uint32Array([MAGIC, text.length + pad]), text, ' '.repeat(pad), ...arrays]);
+}
+export function unpack(buffer) {
+  const [magic, length] = new Uint32Array(buffer, 0, 2);
+  if (magic !== MAGIC || length > buffer.byteLength - 8) throw new Error('This is not a saved build.');
+  const { parts, ...record } = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, length)));
+  let at = 8 + length;
+  record.parts = parts.map(({ sizes, ...part }) => {
+    ARRAYS.forEach(([key, Kind], i) => {
+      if (!sizes[i]) { part[key] = null; return; }
+      part[key] = new Kind(buffer.slice(at, at += sizes[i] * 4));
+      if (part[key].length !== sizes[i]) throw new Error('This saved build is incomplete.');
+    });
+    const count = part.position.length / 3;
+    if (part.normal?.length !== part.position.length || part.index.some((n) => n >= count)) throw new Error('This saved build is damaged.');
+    return part;
+  });
+  return record;
+}

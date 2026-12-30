@@ -9,9 +9,12 @@
 //
 // With whisper.cpp on this PC, speech is turned into text here instead of in the headset's browser. Put its folder,
 // with program/ and models/ in it, in .private/bridge/whisper.txt or DESK_WHISPER. Recordings are never saved.
+//
+// Models that Claude builds are also kept on this PC, in .private/builds or the folder named in
+// .private/bridge/builds.txt or DESK_BUILDS. The page sends them. Claude can't reach that folder.
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { createServer } from 'node:net';
@@ -28,6 +31,7 @@ const MODEL = process.env.DESK_MODEL || 'sonnet';
 const CLAUDE = process.env.DESK_CLAUDE || 'claude';      // a .mjs file here is a fake, for tests
 const REPLY_LIMIT = 300_000;                             // ms
 const MAX_BODY = 200_000;                                // bytes
+const MAX_BUILD = 80_000_000;                             // bytes
 const MAX_AUDIO = 700_000;                               // bytes, about 20 s
 const MAX_WRONG = 10;                                    // wrong codes, then the bridge must be restarted
 
@@ -158,6 +162,58 @@ async function reply(text) {
     ?? (() => { throw new Error('Claude’s reply could not be read. Try saying it another way.'); })();
 }
 
+/* ---------------------------------------------------------- built models */
+const buildsNote = path.join(PRIVATE, 'builds.txt');
+const builds = (() => {
+  const dir = process.env.DESK_BUILDS || (existsSync(buildsNote) ? readFileSync(buildsNote, 'utf8').trim() : '') || path.join(ROOT, '.private', 'builds');
+  try { mkdirSync(path.join(dir, 'deleted'), { recursive: true }); return dir; }
+  catch (err) { console.error('Built models can’t be kept in ' + dir + ': ' + err.message); return null; }
+})();
+// Files are named by the app's own random id, so a request can't point anywhere else. Their date is the build's own.
+const BUILD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const buildFile = (id) => path.join(builds, id + '.desk');
+const dateOf = (file) => { const s = statSync(file, { throwIfNoEntry: false }); return s ? Math.round(s.mtimeMs) : 0; };
+function listBuilds() {
+  const kept = {}, deleted = {};
+  for (const name of readdirSync(builds)) {
+    const id = name.slice(0, -5);
+    if (name.endsWith('.desk') && BUILD_ID.test(id)) kept[id] = dateOf(buildFile(id));
+  }
+  for (const name of readdirSync(path.join(builds, 'deleted'))) {
+    const [id, when] = name.split('.');
+    if (BUILD_ID.test(id) && Number(when)) deleted[id] = Math.max(deleted[id] ?? 0, Number(when));
+  }
+  return { kept, deleted };
+}
+async function handleBuilds(action, url, req, res, send) {
+  const id = url.searchParams.get('id') ?? '', time = Number(url.searchParams.get('time'));
+  if (action === 'list') return send(200, listBuilds());
+  if (!BUILD_ID.test(id)) throw Object.assign(new Error('Bad request.'), { status: 400 });
+  const file = buildFile(id);
+  if (action === 'get') {
+    if (!existsSync(file)) throw Object.assign(new Error('Not found.'), { status: 404 });
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': statSync(file).size });
+    return createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  }
+  if (!Number.isSafeInteger(time) || time <= 0) throw Object.assign(new Error('Bad request.'), { status: 400 });
+  if (action === 'put') {
+    const bytes = await readBytes(req, MAX_BUILD);
+    if (bytes.toString('latin1', 0, 4) !== 'HDB1') throw Object.assign(new Error('Bad request.'), { status: 400 });
+    if (dateOf(file) < time) {                    // an older copy never replaces a newer one
+      const part = path.join(builds, `${id}.${randomBytes(4).toString('hex')}.part`);
+      writeFileSync(part, bytes);
+      utimesSync(part, time / 1000, time / 1000);
+      renameSync(part, file);                     // all or nothing
+    }
+    return send(200, { ok: true });
+  }
+  if (action === 'delete') {                      // nothing is erased: it goes to the "deleted" folder
+    if (existsSync(file) && dateOf(file) <= time) renameSync(file, path.join(builds, 'deleted', `${id}.${time}.desk`));
+    return send(200, { ok: true });
+  }
+  throw Object.assign(new Error('Not found.'), { status: 404 });
+}
+
 /* --------------------------------------------------------------- Whisper */
 const whisperNote = path.join(PRIVATE, 'whisper.txt');
 const whisper = (() => {
@@ -229,6 +285,7 @@ function serveFile(url, res) {
   else createReadStream(file).pipe(res);
 }
 async function readBytes(req, max) {
+  if (Number(req.headers['content-length']) > max) throw Object.assign(new Error('That request is too large.'), { status: 413 });
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -253,12 +310,13 @@ async function handle(req, res) {
       if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF') throw Object.assign(new Error('Bad request.'), { status: 400 });
       return send(200, { text: await hear(wav, url.searchParams.get('language') === 'en' ? 'en' : 'es') });
     }
+    if (url.pathname.startsWith('/claude/builds/') && builds) return await handleBuilds(url.pathname.slice(15), url, req, res, send);
     const body = await readBody(req);
     if (url.pathname === '/claude/connect') {
       endSession();
       session = startSession();                     // warm, so the first request is quicker
       if (whisper) startWhisper().catch(() => {});
-      return send(200, { ok: true, usage, hears: !!whisper });
+      return send(200, { ok: true, usage, hears: !!whisper, keeps: !!builds });
     }
     if (url.pathname !== '/claude/ask' || typeof body.text !== 'string') throw Object.assign(new Error('Bad request.'), { status: 400 });
     if (body.fresh && !session?.waiting) endSession();
@@ -293,7 +351,7 @@ const server = LOCAL ? http.createServer(handle) : https.createServer(certificat
 server.on('error', (err) => { console.error(err.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Is the bridge already running?` : err.message); process.exit(1); });
 server.listen(PORT, LOCAL ? '127.0.0.1' : process.env.DESK_HOST || '0.0.0.0', () => {
   const links = LOCAL ? [`http://localhost:${PORT}`] : lan.map((ip) => `https://${ip}:${PORT}`);
-  console.log(`\n  MR Hologram Desk, with Claude Code\n\n  Open:  ${links.join('\n     or  ')}\n  Code:  ${CODE.slice(0, 4)} ${CODE.slice(4)}\n\n  Voice: ${whisper ? 'Whisper, on this PC' : 'the headset’s browser'}\n\n  Keep this window open. Press Ctrl+C to stop.\n`);
+  console.log(`\n  MR Hologram Desk, with Claude Code\n\n  Open:  ${links.join('\n     or  ')}\n  Code:  ${CODE.slice(0, 4)} ${CODE.slice(4)}\n\n  Voice: ${whisper ? 'Whisper, on this PC' : 'the headset’s browser'}\n  Your models: ${builds ?? 'only in the headset’s browser'}\n\n  Keep this window open. Press Ctrl+C to stop.\n`);
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { endSession(); process.exit(0); });
 process.on('exit', () => whisper?.child?.kill());
