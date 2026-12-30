@@ -125,8 +125,9 @@
           </div>
           <button id="allow-mic" type="button" hidden>Allow microphone</button>
           <label>Speech language <select id="language">
-            <option value="en-US">English</option><option value="es-ES">Español (España)</option><option value="es-MX">Español (México)</option>
+            <option value="es-ES">Español (España)</option><option value="es-MX">Español (México)</option><option value="en-US">English</option>
           </select></label>
+          <label class="check">Say “Claude” to talk in AR <input id="wake" type="checkbox"></label>
           <button id="forget" type="button">Remove API key</button>
         </form>
         <p id="reply" role="status" hidden></p>
@@ -144,7 +145,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
-import { createTalk } from './voice.js?v=3';   // raise v when voice.js changes, so caches never mix versions
+import { createTalk } from './voice.js?v=4';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -426,7 +427,7 @@ function addButton(label, x, y, w, h, action, isOn = null, kind = '') {
   return button;
 }
 const onSlider = (p) => slider.visible && !unlocked && Math.abs(p.y - TRACK_Y) < BTN_H / 2 && Math.abs(p.x) < TRACK_HALF + 0.015;
-const hits = (b, p) => b.mesh.visible && (!unlocked || b === lockButton || b === resetButton) && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
+const hits = (b, p) => b.mesh.visible && (!unlocked || b === lockButton || b === resetButton || b === exitButton) && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
 
 /* ------------------------------------------------------------ model state */
 // `holder` is what the hands move; it eases toward the target transform.
@@ -522,12 +523,13 @@ const mainButtons = [
   addButton('Hands scale', -INNER + 0.071, ROW_Y[2], 0.14, BTN_H, () => setExplodeMode(false), () => !explodeMode, 'inset'),
   addButton('Hands explode', -INNER + 0.213, ROW_Y[2], 0.14, BTN_H, () => setExplodeMode(true), () => explodeMode, 'inset'),
   addButton('Hologram', INNER - 0.0665, ROW_Y[2], 0.133, BTN_H, () => setHologram(!hologram), () => hologram),
-  addButton('Reset', -0.146, ROW_Y[3], 0.136, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
-  addButton('Unlock', 0, ROW_Y[3], 0.136, BTN_H, () => setUnlocked(!unlocked), () => unlocked),
-  addButton('Undo', 0.146, ROW_Y[3], 0.136, BTN_H, () => undoButton()),
+  addButton('Reset', -0.164, ROW_Y[3], 0.1, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
+  addButton('Unlock', -0.0547, ROW_Y[3], 0.1, BTN_H, () => setUnlocked(!unlocked), () => unlocked),
+  addButton('Undo', 0.0547, ROW_Y[3], 0.1, BTN_H, () => undoButton()),
+  addButton('Exit AR', 0.164, ROW_Y[3], 0.1, BTN_H, () => renderer.xr.getSession()?.end()),
 ];
 
-const resetButton = mainButtons.find((b) => b.label === 'Reset'), lockButton = mainButtons.find((b) => b.label === 'Unlock');
+const resetButton = mainButtons.find((b) => b.label === 'Reset'), lockButton = mainButtons.find((b) => b.label === 'Unlock'), exitButton = mainButtons.at(-1);
 
 /* Unlocked: pinch the panel to move it, or the ring to move the whole desk. Other buttons rest. */
 const LAYOUT = 'hologram-desk-panel';
@@ -1417,6 +1419,10 @@ async function checkMicrophone() {
   $('allow-mic').hidden = !status || status.state === 'granted';
 }
 $('language').value = talk.language;
+$('wake').checked = talk.wake;
+$('wake').addEventListener('change', () => { talk.wake = $('wake').checked; });
+renderer.xr.addEventListener('sessionstart', () => talk.setActive(true));
+renderer.xr.addEventListener('sessionend', () => talk.setActive(false));
 $('language').addEventListener('change', () => { talk.language = $('language').value; });
 $('connect').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1435,7 +1441,7 @@ $('talk').addEventListener('click', () => talk.press());
 $('allow-mic').addEventListener('click', async () => { await talk.allowMicrophone(); checkMicrophone(); });
 $('forget').addEventListener('click', () => talk.disconnect());
 if (talk.savedKey()) talk.connect(talk.savedKey(), false).then(checkMicrophone);
-else captionPlane.redraw('To talk to Claude, leave AR and connect it on the page.');
+else captionPlane.redraw(talk.local('To talk to Claude, leave AR and connect it on the page.'));
 
 // Mouse clicks on the 3D panel, so it can be tested without a headset.
 let dragTrack = false;

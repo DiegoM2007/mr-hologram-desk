@@ -70,6 +70,10 @@ The key stays in the page's memory, or in this browser if you tick **Remember on
 `api.anthropic.com`. Any code running on the page could read it, including `.js` models and the CDN scripts,
 so use a key you can revoke. Never put a key in this repo.
 
+In AR you can also just say "Claude" and then the change, for example "Claude, pinta el depósito de verde". This keeps
+the microphone on while you are in AR. Turn it off with **Say "Claude" to talk in AR**. Speech is Spanish unless you
+choose another language. **Exit AR** on the panel takes you back to the page.
+
 Speech recognition needs Quest Browser 158 or later. The browser may send your voice to its own speech service.
 Replies are always shown on the panel, and read aloud if the browser has a voice.
 
