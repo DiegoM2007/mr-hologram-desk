@@ -79,7 +79,7 @@ export function measure(THREE, parts) {
 
 /** pos and quat are the model's own target pose: they are read and written. onHit(speed) runs when it lands. */
 export function createBody(pos, quat, onHit = () => {}) {
-  let shape = null, mode = 'rest', upright = true, quiet = 0, above = true, gap = 0, low = 0;
+  let shape = null, weightless = false, mode = 'rest', upright = true, quiet = 0, above = true, gap = 0, low = 0;
   let vx = 0, vy = 0, vz = 0, wx = 0, wy = 0, wz = 0;        // speed and spin
   let cx = 0, cy = 0, cz = 0;                                // centre of mass, from the model's origin, turned
   let bx = 0, by = 0, bz = 0;                                // the same, not turned
@@ -206,10 +206,18 @@ export function createBody(pos, quat, onHit = () => {}) {
     get mode() { return mode; },
     get upright() { return upright; },
     set shape(value) { shape = value; },
+    /** Without gravity a model stays in the air where it is let go. */
+    set gravity(on) {
+      weightless = !on;
+      if (weightless && mode === 'free') mode = 'float';
+      if (!weightless && mode === 'float') body.release();
+    },
+    float() { mode = 'float'; },
     /** Stands at its place on the board. With now, it doesn't glide there. */
     rest(now = false) { mode = 'rest'; upright = true; above = true; quiet = 0; if (now) gap = 0; else gap = NaN; },
     hold() { mode = 'held'; },
     release(x = 0, y = 0, z = 0) {
+      if (weightless) { mode = 'float'; return; }
       mode = 'free'; quiet = 0;
       vx = x; vy = y; vz = z; wx = wy = wz = 0;
       turn(0, 1, 0, false);
@@ -223,7 +231,7 @@ export function createBody(pos, quat, onHit = () => {}) {
     step(dt, shown, scale, explode, board) {
       if (!shape) return false;
       fit(scale, explode);
-      if (mode === 'held') {                                 // a hand can't push it through the board
+      if (mode === 'held' || mode === 'float') {             // neither a hand nor its size pushes it through the board
         const inside = over(board, pos.x + cx, pos.z + cz);
         if (inside && above) pos.y = Math.max(pos.y, board.y - lowest(scale, explode));
         above = !inside || pos.y + cy > board.y;

@@ -98,7 +98,7 @@ Each user message can start with a <desk> block: the app's own description of wh
 
 - The words come from speech recognition, so expect misheard words and pick the most likely meaning. Part names may be in another language than the user's.
 - Directions are the user's: right, up, and toward them. Distances are centimetres as seen on the desk, and the model is usually about 45 cm wide.
-- The model stands on a floating board, and it has gravity: let go in the air, it falls and lands there. To raise or lower it, move it up or down with edit_model, which moves the board under it. It can't go past the board's edges.
+- The model stands on a floating board, and it has gravity: let go in the air, it falls and lands there. To raise or lower it, move it up or down with edit_model, which moves the board under it. It can't go past the board's edges. With gravity off it stays in the air where it is let go, and moving it up lifts it off the board: turn gravity off when the user wants it to float, and on when they want it to fall or rest.
 - Act straight away when the request is clear enough. Ask one short question only when you truly can't tell what they mean.
 - Your reply is read aloud. Use one or two short plain sentences in the language that the message asks for, with no lists, markdown, symbols or part numbers.
 - You are a skilled 3D modeller with a free hand. When the user asks for something, build it with the build tool: a new model, or a change to the one on the desk such as adding, cutting or reshaping parts. Choose the design, proportions, colours and details yourself, and don't ask for permission or measurements. Make it recognisable and rich in detail, not a few plain boxes.
@@ -168,6 +168,8 @@ export const TOOLS = [
         move,
         explode: { type: 'number', description: '0 is assembled, 1 is fully exploded' },
         recenter: { type: 'boolean', description: 'Put the model back at its normal place, angle and size' },
+        gravity: { type: 'boolean', description: 'false lets the model float, true makes it fall onto the board' },
+        ruler: { type: 'boolean', description: 'true turns on the ruler, with which the user measures by pinching with both hands' },
       },
     },
   },
