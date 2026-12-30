@@ -224,7 +224,7 @@ export function createBody(pos, quat, onHit = () => {}) {
       upright = ty > UPRIGHT;
     },
     /**
-     * shown is the object on screen. board: { x, y, z, halfW, halfD, cos, sin, homeX, homeZ }, with y at its top.
+     * shown is the object on screen. board: { x, y, z, halfW, halfD, cos, sin, homeX, homeZ, homeYaw }, with y at its top.
      * A model that fell off comes back at homeX, homeZ.
      * Moves pos and quat, and says whether shown must copy them exactly instead of gliding there.
      */
@@ -241,7 +241,7 @@ export function createBody(pos, quat, onHit = () => {}) {
         for (let i = 0; i < SUBSTEPS; i++) simulate(dt / SUBSTEPS, board, scale, explode);
         if (quiet > 0.3) { mode = 'rest'; gap = 0; }
         else if (pos.y + cy < board.y - LOST) {              // it fell: drop it on the board again
-          const yaw = Math.atan2(board.sin, board.cos) / 2;
+          const yaw = board.homeYaw / 2;
           quat.set(0, Math.sin(yaw), 0, Math.cos(yaw));
           fit(scale, explode);
           pos.set(board.homeX, board.y - lowest(scale, explode) + 0.12, board.homeZ);

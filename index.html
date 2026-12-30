@@ -148,7 +148,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, pack, unpack, saved as savedBuilds } from './workshop.js?v=2';   // raise v when workshop.js changes
-import { createBody, measure } from './physics.js?v=4';   // raise v when physics.js changes
+import { createBody, measure } from './physics.js?v=5';   // raise v when physics.js changes
 import { createTalk } from './voice.js?v=15';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
@@ -521,7 +521,7 @@ const targetPos = desk.position.clone();
 const targetQuat = new THREE.Quaternion();
 let targetScale = 1;
 const body = createBody(targetPos, targetQuat, () => { grid.material.uniforms.landing.value = 1; });
-const floor = { x: 0, y: 0, z: 0, halfW: BOARD_W / 2, halfD: BOARD_D / 2, cos: 1, sin: 0, homeX: 0, homeZ: 0 };   // the top of the board, for the physics
+const floor = { x: 0, y: 0, z: 0, halfW: BOARD_W / 2, halfD: BOARD_D / 2, cos: 1, sin: 0, homeX: 0, homeZ: 0, homeYaw: 0 };   // the top of the board, for the physics
 
 let models = [];
 let current = null;
@@ -558,8 +558,17 @@ function setBoard(y) {
 }
 const BOARD_KEY = 'hologram-desk-board';
 function saveBoard() { try { localStorage.setItem(BOARD_KEY, boardY.toFixed(3)); } catch { /* private mode */ } }
+/** Where a model starts, as a world point: in front of the user, but never past the edge of a turned board. */
+function homePoint(point) {
+  board.updateWorldMatrix(true, false);
+  board.worldToLocal(point.copy(desk.position));
+  point.x = THREE.MathUtils.clamp(point.x, 0.2 - BOARD_W / 2, BOARD_W / 2 - 0.2);
+  point.z = THREE.MathUtils.clamp(point.z, 0.2 - BOARD_D / 2, BOARD_D / 2 - 0.2);
+  board.localToWorld(point).y = desk.position.y;
+  return point;
+}
 function goHome() {
-  targetPos.copy(desk.position);
+  homePoint(targetPos);
   targetQuat.copy(desk.quaternion);
   targetScale = 1;
   body.rest();
@@ -570,7 +579,7 @@ function resetModel() {
   dropAll();
 }
 function describe() {
-  if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch the panel or the board to move it']); return; }
+  if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch to move it. Two hands turn the board']); return; }
   if (ruler.on) {
     const at = rulers.indexOf(ruler.selected) + 1;
     const title = at ? `Ruler ${at} of ${rulers.length}` : 'Rulers';
@@ -729,6 +738,32 @@ function setUnlocked(on) {
   if (!on) saveLayout();
   describe();
 }
+const TURN = 'hologram-desk-turn';
+function saveTurn() {
+  try { localStorage.setItem(TURN, JSON.stringify([board.position.x, board.position.z, board.rotation.y].map((n) => +n.toFixed(4)))); } catch { /* private mode */ }
+}
+/** Puts the two bars at the edge of the board that faces the user, or the front of the desk. */
+function placeLifts(front = false) {
+  desk.updateMatrixWorld(true);
+  board.worldToLocal(renderer.xr.isPresenting && !front ? _v.copy(camera.position) : desk.localToWorld(_v.set(0, 0, DESK_DISTANCE)));
+  const { x, z } = _v, end = Math.abs(x) - BOARD_W / 2 > Math.abs(z) - BOARD_D / 2;      // the edge they are furthest out from
+  lifts.forEach((bar, i) => {
+    const along = i ? 0.36 : -0.36;
+    if (end) bar.position.set(Math.sign(x) * (BOARD_W / 2 + 0.028), -0.006, along);
+    else bar.position.set(along, -0.006, (z < 0 ? -1 : 1) * (BOARD_D / 2 + 0.028));
+    bar.rotation.set(end ? Math.PI / 2 : 0, 0, end ? 0 : Math.PI / 2);
+  });
+  lifts.end = end;
+}
+/** A turned board can reach under the panel or through it: then the panel goes above it. */
+function clearPanel() {
+  desk.updateMatrixWorld(true);
+  board.worldToLocal(desk.localToWorld(_v.copy(panelPos)));
+  if (Math.abs(_v.x) < BOARD_W / 2 + 0.08 && Math.abs(_v.z) < BOARD_D / 2 + 0.08) {
+    panelPos.y = Math.max(panelPos.y, boardY + 0.17);
+    saveLayout();
+  }
+}
 function saveLayout() {
   try { localStorage.setItem(LAYOUT, JSON.stringify([...panelPos.toArray(), ...panelQuat.toArray()])); } catch { /* private mode */ }
 }
@@ -738,6 +773,10 @@ function resetLayout() {
   panelQuat.copy(PANEL_HOME.quat);
   setBoard(BOARD_Y);
   saveBoard();
+  board.position.set(0, boardY, -BOARD_BACK);
+  board.rotation.y = 0;
+  placeLifts(true);
+  saveTurn();
   placePending = true;      // brings the desk in front of you
 }
 try {
@@ -1486,14 +1525,15 @@ const fists = {
   clock: 0, at: 0, times: new Float32Array(64), values: new Float32Array(64),   // the latest values
 };
 const two = { active: false, distance: 0, scale: 1, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
+const turning = { active: false, angle: 0, mid: new THREE.Vector3() };      // both hands on the board
 const throwing = new THREE.Vector3(), lastPos = new THREE.Vector3();
 
 const LIFT_REACH = 0.06;         // how near a bar a pinch takes it (m)
 function nearLift(h) {
   board.worldToLocal(_v.copy(h.pos));
-  const bar = lifts[_v.x < 0 ? 0 : 1];
+  const along = lifts.end ? 'z' : 'x', bar = lifts[_v[along] < 0 ? 0 : 1];
   _v.sub(bar.position);
-  _v.x = Math.max(0, Math.abs(_v.x) - 0.05);      // anywhere along its length
+  _v[along] = Math.max(0, Math.abs(_v[along]) - 0.05);      // anywhere along its length
   return _v.length() < LIFT_REACH ? bar : null;
 }
 /** Decides who moves the model: a hand, or gravity once it is let go. */
@@ -1501,8 +1541,10 @@ function updateBody(dt) {
   desk.updateMatrixWorld();
   board.getWorldPosition(_mid);
   floor.x = _mid.x; floor.y = _mid.y; floor.z = _mid.z;
-  floor.homeX = desk.position.x; floor.homeZ = desk.position.z;
-  floor.cos = Math.cos(desk.rotation.y); floor.sin = Math.sin(desk.rotation.y);
+  homePoint(_v);
+  floor.homeX = _v.x; floor.homeZ = _v.z; floor.homeYaw = desk.rotation.y;
+  const yaw = desk.rotation.y + board.rotation.y;
+  floor.cos = Math.cos(yaw); floor.sin = Math.sin(yaw);
   const held = hands[0].grabbing || hands[1].grabbing || two.active;
   if (held) {
     if (body.mode !== 'held') { body.hold(); throwing.set(0, 0, 0); }
@@ -1520,7 +1562,7 @@ function updateBody(dt) {
 }
 
 function dropAll() {
-  two.active = fists.active = fists.wait = false;
+  two.active = turning.active = fists.active = fists.wait = false;
   fists.time = fists.lost = fists.flash = 0;
   hands[0].blocked = hands[1].blocked = false;
   hands[0].ruler = hands[1].ruler = hands[0].over = hands[1].over = null;
@@ -1897,7 +1939,7 @@ function updateGestures(dt) {
 
   if (ruler.on) {
     a.grabbing = b.grabbing = two.active = false;
-    if (unlocked) { updateDrag(a, !hadA, dt); updateDrag(b, !hadB, dt); }
+    if (unlocked) updateLayout(a, b, !hadA, !hadB, dt);
     updateRulers(a, b, !hadA, !hadB, dt);
     return;
   }
@@ -1928,7 +1970,7 @@ function updateGestures(dt) {
   }
 
   two.active = false;
-  if (unlocked) { updateDrag(a, !hadA, dt); updateDrag(b, !hadB, dt); }
+  if (unlocked) updateLayout(a, b, !hadA, !hadB, dt);
   updateGrab(a, !hadA);
   updateGrab(b, !hadB);
 }
@@ -1939,9 +1981,58 @@ function startLift(h) {
 }
 function updateLift(h) {
   if (h.drag !== lifts) return;
-  if (!h.pinching) { h.drag = null; saveBoard(); }
+  if (!h.pinching) { h.drag = null; saveBoard(); clearPanel(); }
   else if (h.tracked) setBoard(h.pos.y + h.dragAt.y);
 }
+
+/** One hand on the board moves everything. Two hands also turn it, with the model on it; the panel keeps facing the user. */
+function updateLayout(a, b, startA, startB, dt) {
+  const both = a.drag === board && b.drag === board && a.pinching && b.pinching;
+  if (!both) {
+    if (turning.active) {
+      turning.active = false;
+      // The hand that is still pinching goes on from here.
+      a.dragAt.copy(desk.position).sub(a.pos);
+      b.dragAt.copy(desk.position).sub(b.pos);
+      placeLifts();
+      clearPanel();
+      saveTurn();
+    }
+    updateDrag(a, startA, dt);
+    updateDrag(b, startB, dt);
+    return;
+  }
+  if (!a.tracked || !b.tracked || a.open || b.open) return;      // brief dropout, or letting go: hold still
+  _mid.addVectors(a.pos, b.pos).multiplyScalar(0.5);
+  const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, angle = Math.atan2(-dz, dx);
+  if (!turning.active) {
+    turning.active = true;
+    turning.angle = angle;
+    turning.mid.copy(_mid);
+    return;
+  }
+  const ease = 1 - Math.exp(-18 * dt);
+  let turn = Math.hypot(dx, dz) < 0.08 ? 0 : angle - turning.angle;      // hands one above the other have no direction
+  turn = Math.atan2(Math.sin(turn), Math.cos(turn)) * ease;
+  turning.angle += turn;
+  _q.setFromAxisAngle(desk.up, turn);
+  _mid.sub(turning.mid).multiplyScalar(ease);      // how far the hands moved
+  board.getWorldPosition(_v);
+  swing(_v);
+  desk.position.add(_mid);
+  desk.updateMatrixWorld();
+  desk.worldToLocal(_v);
+  board.position.x = _v.x;
+  board.position.z = _v.z;
+  board.rotation.y += turn;
+  swing(targetPos);
+  swing(holder.position);
+  targetQuat.premultiply(_q);
+  holder.quaternion.premultiply(_q);
+  turning.mid.add(_mid);
+}
+/** Turns a point by _q about the hands and moves it along with them by _mid. */
+function swing(point) { point.sub(turning.mid).applyQuaternion(_q).add(turning.mid).add(_mid); }
 
 function updateDrag(h, mayStart, dt) {
   if (!h.pinching) { h.drag = null; return; }
@@ -1989,6 +2080,17 @@ function updateGrab(h, mayStart) {
 
 /* --------------------------------------------------------------- placement */
 let placePending = false, hasFloor = true;
+try {
+  const turned = JSON.parse(localStorage.getItem(TURN));
+  if (turned?.length === 3 && turned.every(Number.isFinite)) {
+    board.position.x = THREE.MathUtils.clamp(turned[0], -2, 2);
+    board.position.z = THREE.MathUtils.clamp(turned[1], -2, 2);
+    board.rotation.y = turned[2];
+    placeLifts(true);
+    goHome();
+    holder.position.copy(targetPos);
+  }
+} catch { /* start straight */ }
 function placeDesk(frame) {
   const pose = frame.getViewerPose(renderer.xr.getReferenceSpace());
   if (!pose) return;
@@ -2003,6 +2105,7 @@ function placeDesk(frame) {
   desk.position.y = hasFloor ? Math.min(DESK_HEIGHT, p.y - 0.15) : p.y - 0.4;
   desk.updateMatrixWorld(true);
   dropAll();
+  placeLifts(true);
   goHome();
 }
 
@@ -2299,7 +2402,7 @@ addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, ruler, rulers,
+  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, turning, ruler, rulers,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll, talk, describeDesk,
 };
