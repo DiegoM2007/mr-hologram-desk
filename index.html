@@ -148,7 +148,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, pack, unpack, saved as savedBuilds } from './workshop.js?v=2';   // raise v when workshop.js changes
-import { createBody, measure } from './physics.js?v=1';   // raise v when physics.js changes
+import { createBody, measure } from './physics.js?v=2';   // raise v when physics.js changes
 import { createTalk } from './voice.js?v=10';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
@@ -256,10 +256,11 @@ scene.add(desk);
 const spin = { value: 0 }, work = { value: 0 }, reveal = { value: 0 };
 let working = false;
 
-/* A floating board with a grid, which the model stands on. The two bars at its sides raise and lower it. */
-const BOARD = 0.44, BOARD_Y = -0.27, BOARD_LOW = -0.75, BOARD_HIGH = 0.15;      // width, and height from the desk origin (m)
+/* A floating board with a grid, which the model stands on. The two bars at its front edge raise and lower it.
+   It reaches away from the user, so the panel stays clear of it and the model stays within reach. */
+const BOARD = 1, BOARD_BACK = 0.28, BEAM = 0.44, BOARD_Y = -0.27, BOARD_LOW = -0.75, BOARD_HIGH = 0.15;      // (m), from the desk origin
 const board = new THREE.Group();
-board.position.y = BOARD_Y;
+board.position.set(0, BOARD_Y, -BOARD_BACK);
 desk.add(board);
 let boardY = BOARD_Y;
 const slab = new THREE.Mesh(
@@ -277,7 +278,7 @@ const grid = new THREE.Mesh(
     vertexShader: `varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
       uniform float spin, work, landing; uniform vec3 color; uniform vec4 shade; varying vec2 p;
-      const float HALF = ${(BOARD / 2).toFixed(3)}, CELL = ${(BOARD / 8).toFixed(4)};
+      const float HALF = ${(BOARD / 2).toFixed(3)}, CELL = ${(BOARD / 20).toFixed(4)};
       void main() {
         vec2 q = p / CELL, w = fwidth(q);
         vec2 near = abs(fract(q - 0.5) - 0.5);
@@ -300,14 +301,14 @@ grid.renderOrder = -1;
 board.add(slab, grid);
 const lifts = [-1, 1].map((side) => {
   const bar = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.1, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
-  bar.rotation.x = Math.PI / 2;
-  bar.position.set(side * (BOARD / 2 + 0.028), -0.006, 0);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.set(side * 0.36, -0.006, BOARD / 2 + 0.028);      // on both sides of the panel
   board.add(bar);
   return bar;
 });
 const RISE = 0.46;
 const beam = new THREE.Mesh(
-  new THREE.CylinderGeometry(BOARD * 0.69, BOARD * 0.69, RISE, 4, 1, true, Math.PI / 4),   // four sides, just inside the board
+  new THREE.CylinderGeometry(BEAM * 0.69, BEAM * 0.69, RISE, 4, 1, true, Math.PI / 4),   // four sides, around the model
   new THREE.ShaderMaterial({
     ...GLOW, side: THREE.DoubleSide,
     uniforms: { spin, work, reveal, color: { value: new THREE.Color(0x49d6ff) } },
@@ -514,7 +515,7 @@ const targetPos = desk.position.clone();
 const targetQuat = new THREE.Quaternion();
 let targetScale = 1;
 const body = createBody(targetPos, targetQuat, () => { grid.material.uniforms.landing.value = 1; });
-const floor = { x: 0, y: 0, z: 0, half: BOARD / 2, cos: 1, sin: 0 };   // the top of the board, for the physics
+const floor = { x: 0, y: 0, z: 0, half: BOARD / 2, cos: 1, sin: 0, homeX: 0, homeZ: 0 };   // the top of the board, for the physics
 
 let models = [];
 let current = null;
@@ -1321,11 +1322,12 @@ function editModel({ model, size, move, explode, recenter }) {
     // The board carries the model up and down, and its edges are as far as it goes.
     setBoard(boardY + by.y);
     saveBoard();
-    desk.worldToLocal(targetPos.add(by));
+    board.updateWorldMatrix(true, false);
+    board.worldToLocal(targetPos.add(by));
     const most = BOARD / 2 - 0.04;
     targetPos.x = THREE.MathUtils.clamp(targetPos.x, -most, most);
     targetPos.z = THREE.MathUtils.clamp(targetPos.z, -most, most);
-    desk.localToWorld(targetPos);
+    board.localToWorld(targetPos);
   }
   if (amount !== null) setExplode(amount);
   return index >= 0 ? 'Done. The desk now has:\n' + describeDesk() : 'Done.';
@@ -1399,12 +1401,12 @@ const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quate
 const two = { active: false, distance: 0, scale: 1, explode: 0, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
 const throwing = new THREE.Vector3(), lastPos = new THREE.Vector3();
 
-const LIFT_REACH = 0.06;         // how near a side bar a pinch takes it (m)
+const LIFT_REACH = 0.06;         // how near a bar a pinch takes it (m)
 function nearLift(h) {
   board.worldToLocal(_v.copy(h.pos));
   const bar = lifts[_v.x < 0 ? 0 : 1];
   _v.sub(bar.position);
-  _v.z = Math.max(0, Math.abs(_v.z) - 0.05);      // anywhere along its length
+  _v.x = Math.max(0, Math.abs(_v.x) - 0.05);      // anywhere along its length
   return _v.length() < LIFT_REACH ? bar : null;
 }
 /** Decides who moves the model: a hand, or gravity once it is let go. */
@@ -1412,6 +1414,7 @@ function updateBody(dt) {
   desk.updateMatrixWorld();
   board.getWorldPosition(_mid);
   floor.x = _mid.x; floor.y = _mid.y; floor.z = _mid.z;
+  floor.homeX = desk.position.x; floor.homeZ = desk.position.z;
   floor.cos = Math.cos(desk.rotation.y); floor.sin = Math.sin(desk.rotation.y);
   // Exploding a model that stands on the board leaves it standing there.
   const held = hands[0].grabbing || hands[1].grabbing || (two.active && !(explodeMode && body.mode === 'rest'));
@@ -1526,7 +1529,7 @@ function updateGestures(dt) {
   readHand(a, dt);
   readHand(b, dt);
 
-  // The bars at the sides of the board come before the model, which can reach over them.
+  // The bars at the front of the board come before the model, which can reach over them.
   if (!hadA && a.pinching && a.tracked && !two.active && nearLift(a)) startLift(a);
   if (!hadB && b.pinching && b.tracked && !two.active && nearLift(b)) startLift(b);
   updateLift(a);
@@ -1696,6 +1699,8 @@ renderer.setAnimationLoop((now, frame) => {
   const { shade, landing } = grid.material.uniforms, reach = MODEL_RADIUS * holder.scale.x;
   landing.value = Math.max(0, landing.value - dt / 0.6);
   board.worldToLocal(_v.copy(holder.position));
+  beam.position.x = _v.x;
+  beam.position.z = _v.z;
   shade.value.set(_v.x, -_v.z, reach, current && _v.y > 0 ? 1 - THREE.MathUtils.clamp((_v.y - reach) / 0.3, 0, 1) : 0);
 
   if (current) {

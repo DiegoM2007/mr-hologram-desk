@@ -1,6 +1,6 @@
 // Gravity for the one model on the desk: it falls, lands on the board, rests there, tips over and slides off its edge.
 // One rigid body against a flat board, so no physics library is needed. `step` allocates nothing.
-const GRAVITY = 9.81, FRICTION = 0.6, BOUNCE = 0.18;
+const GRAVITY = 9.81, FRICTION = 0.6, BOUNCE = 0.18, SLIDE = 6;
 const SUBSTEPS = 4, ITERATIONS = 8, MAX_CONTACTS = 640;
 const UPRIGHT = Math.cos(35 * Math.PI / 180);   // let go of straighter than this, a model lands on its base
 const LOST = 1.3;                               // this far below the board, it comes back
@@ -151,16 +151,23 @@ export function createBody(pos, quat, onHit = () => {}) {
     for (let i = 0; i < n && contacts < MAX_CONTACTS; i++) {
       corner(i, scale, explode);
       const rx = tx - cx, ry = ty - cy, rz = tz - cz, depth = board.y - (y + ry);
-      if (depth < -0.002 || !(held || over(board, x + rx, z + rz)) || (y < board.y && depth > 0.03)) continue;
+      if (depth < -0.002 || !(held || over(board, x + rx, z + rz)) || (y < board.y && (!held || depth > 0.03))) continue;
       const k = contacts++ * 18;
       c[k] = rx; c[k + 1] = ry; c[k + 2] = rz;
       respond(-rz, 0, rx); c[k + 3] = tx; c[k + 4] = ty; c[k + 5] = tz; c[k + 12] = 1 / (1 - tx * rz + tz * rx);
       respond(0, rz, -ry); c[k + 6] = tx; c[k + 7] = ty; c[k + 8] = tz; c[k + 13] = 1 / (1 + ty * rz - tz * ry);
       respond(ry, -rx, 0); c[k + 9] = tx; c[k + 10] = ty; c[k + 11] = tz; c[k + 14] = 1 / (1 + tx * ry - ty * rx);
       const speed = vy + wz * rx - wx * rz;
-      c[k + 15] = 0; c[k + 16] = speed < -0.5 ? -speed * BOUNCE : 0;
+      c[k + 15] = 0; c[k + 16] = held && speed < -0.5 ? -speed * BOUNCE : 0;
       if (-speed > impact) impact = -speed;
       if (depth > deepest) deepest = depth;
+    }
+    const friction = held ? FRICTION : 0;
+    if (contacts && !held) {                                 // over the edge: it slides off, away from the board
+      const dx = x - board.x, dz = z - board.z, lx = dx * board.cos - dz * board.sin, lz = dx * board.sin + dz * board.cos;
+      const ox = Math.abs(lx) > board.half ? Math.sign(lx) : 0, oz = Math.abs(lz) > board.half ? Math.sign(lz) : 0;
+      vx += (ox * board.cos + oz * board.sin) * SLIDE * h;
+      vz += (oz * board.cos - ox * board.sin) * SLIDE * h;
     }
     for (let round = 0; round < ITERATIONS && contacts; round++) {
       for (let i = 0; i < contacts; i++) {
@@ -169,7 +176,7 @@ export function createBody(pos, quat, onHit = () => {}) {
         const total = Math.max(0, c[k + 15] + j);
         j = total - c[k + 15]; c[k + 15] = total;
         vy += j; wx += c[k + 3] * j; wy += c[k + 4] * j; wz += c[k + 5] * j;
-        const grip = Math.abs(j) + total * 0.5, most = FRICTION * grip;
+        const grip = Math.abs(j) + total * 0.5, most = friction * grip;
         j = Math.max(-most, Math.min(most, -(vx + wy * rz - wz * ry) * c[k + 13]));
         vx += j; wx += c[k + 6] * j; wy += c[k + 7] * j; wz += c[k + 8] * j;
         j = Math.max(-most, Math.min(most, -(vz + wx * ry - wy * rx) * c[k + 14]));
@@ -209,7 +216,8 @@ export function createBody(pos, quat, onHit = () => {}) {
       upright = ty > UPRIGHT;
     },
     /**
-     * shown is the object on screen. board: { x, y, z, half, cos, sin }, with y at its top.
+     * shown is the object on screen. board: { x, y, z, half, cos, sin, homeX, homeZ }, with y at its top.
+     * A model that fell off comes back at homeX, homeZ.
      * Moves pos and quat, and says whether shown must copy them exactly instead of gliding there.
      */
     step(dt, shown, scale, explode, board) {
@@ -228,7 +236,7 @@ export function createBody(pos, quat, onHit = () => {}) {
           const yaw = Math.atan2(board.sin, board.cos) / 2;
           quat.set(0, Math.sin(yaw), 0, Math.cos(yaw));
           fit(scale, explode);
-          pos.set(board.x, board.y - lowest(scale, explode) + 0.12, board.z);
+          pos.set(board.homeX, board.y - lowest(scale, explode) + 0.12, board.homeZ);
           body.release();
           above = true;
         }

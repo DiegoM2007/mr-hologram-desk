@@ -46,7 +46,7 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Gesture | Result |
 | --- | --- |
 | Pinch near the model with one hand | Move and rotate. Let go and it falls onto the board; let go of it tilted and it tips over |
-| Pinch a white bar at the side of the board | Raise or lower the board, with the model on it |
+| Pinch a white bar at the front of the board | Raise or lower the board, with the model on it |
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
 | Both hands with **Hands explode** on | Spread to explode, close to assemble |
 | Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
