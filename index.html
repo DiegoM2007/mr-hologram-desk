@@ -163,11 +163,11 @@ const GRAB_MARGIN = 0.08;       // how far outside the model a grab still counts
 const TWO_HAND_MARGIN = 0.25;   // both pinches must begin this close to the model (m)
 const TWO_HAND_RELEASE = 0.1;   // seconds a hand must stay open to end a two-hand gesture
 const TWO_HAND_GRACE = 0.5;     // seconds a two-hand gesture survives lost tracking
-const EXPLODE_TRAVEL = 0.35;    // how far the palms move apart for a full 0 -> 1 explode (m)
-const PALM_HOLD = 0.3;          // seconds the palms must face each other before they explode the model
-const PALM_GRACE = 0.15;        // seconds they may look wrong without ending it
-const PALM_STILL = 0.5;         // seconds of holding still that lock the explosion where it is
-const PALM_REWIND = 0.25;       // without that, the last moments before the hands leave don't count (s)
+const EXPLODE_TRAVEL = 0.35;    // how far the fists move apart for a full 0 -> 1 explode (m)
+const FIST_ON = 1.25;           // fingers curled more than this make a fist (fist about 1, flat hand about 1.9)...
+const FIST_OFF = 1.5;           // ...and must open past this to end it
+const FIST_HOLD = 0.15;         // seconds both hands must be fists before they explode the model
+const FIST_REWIND = 0.1;        // the last moments before a hand opens don't count (s)
 const MAX_RULERS = 10;
 const MAX_HOLO_PARTS = 150;     // skip the accent on very heavy models
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/';
@@ -1463,8 +1463,8 @@ function makeHand(index) {
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
-    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], flat: 0, palm: new THREE.Vector3(), facing: new THREE.Vector3(),
-    mark: new THREE.Mesh(new THREE.RingGeometry(0.026, 0.03, 40), new THREE.MeshBasicMaterial({ color: 0x5fe3ff, side: THREE.DoubleSide, toneMapped: false })),
+    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, pinched: 0, blocked: false, palm: new THREE.Vector3(),
+    mark: new THREE.Mesh(new THREE.RingGeometry(0.058, 0.063, 48), new THREE.MeshBasicMaterial({ color: 0x5fe3ff, side: THREE.DoubleSide, toneMapped: false })),
     cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
   };
   h.joints.add(handFactory.createHandModel(h.joints, 'mesh'));
@@ -1481,9 +1481,9 @@ const hands = [makeHand(0), makeHand(1)];
 
 /* Scratch objects: nothing below this line allocates per frame. */
 const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
-const palms = {
-  active: false, wait: false, time: 0, lost: 0, distance: 0, explode: 0, first: 0, from: 0, still: 0, stillAt: 0, flash: 0,
-  mid: new THREE.Vector3(), clock: 0, at: 0, times: new Float32Array(64), values: new Float32Array(64),   // the latest values
+const fists = {
+  active: false, wait: false, time: 0, lost: 0, distance: 0, explode: 0, first: 0, flash: 0,
+  clock: 0, at: 0, times: new Float32Array(64), values: new Float32Array(64),   // the latest values
 };
 const two = { active: false, distance: 0, scale: 1, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
 const throwing = new THREE.Vector3(), lastPos = new THREE.Vector3();
@@ -1520,113 +1520,122 @@ function updateBody(dt) {
 }
 
 function dropAll() {
-  two.active = palms.active = false;
-  palms.time = palms.flash = 0;
+  two.active = fists.active = fists.wait = false;
+  fists.time = fists.lost = fists.flash = 0;
+  hands[0].blocked = hands[1].blocked = false;
   hands[0].ruler = hands[1].ruler = hands[0].over = hands[1].over = null;
   hands[0].mark.visible = hands[1].mark.visible = guide.mesh.visible = false;
   hands[0].grabbing = hands[1].grabbing = false;
   hands[0].drag = hands[1].drag = null;
 }
 
-/* Open hands: which way the palm looks, and how straight the fingers are (a fist is about 1, a flat hand about 1.9). */
+/* How curled the fingers are, and the middle of the hand, which stays put when the fingers open. */
 const FINGERS = ['index', 'middle', 'ring'].map((f) => [`${f}-finger-tip`, `${f}-finger-phalanx-proximal`]);
-function readPalm(h, joints) {
+function readFist(h, joints) {
   const wrist = joints.wrist;
-  h.flat = 9;
+  let sum = 0;
   for (let i = 0; i < 3; i++) {
     const tip = joints[FINGERS[i][0]], knuckle = joints[FINGERS[i][1]];
-    if (!tip || !knuckle) { h.flat = 0; return; }
-    h.flat = Math.min(h.flat, tip.position.distanceTo(wrist.position) / Math.max(knuckle.position.distanceTo(wrist.position), 0.01));
+    if (!tip || !knuckle) { h.curl = h.index = 9; return; }
+    const curl = tip.position.distanceTo(wrist.position) / Math.max(knuckle.position.distanceTo(wrist.position), 0.01);
+    if (i === 0) h.index = curl;
     if (i === 1) h.palm.lerpVectors(wrist.position, knuckle.position, 0.75);
+    sum += curl;
   }
-  h.facing.set(0, -1, 0).applyQuaternion(wrist.quaternion);
+  h.curl = sum / 3;
 }
 
-/** Ends the gesture. `wait` keeps it off until the palms have stopped facing each other. */
-function endPalms(rewind) {
-  palms.active = false;
-  palms.wait = true;
-  palms.time = palms.lost = 0;
-  if (!rewind) return;
-  let best = -1, value = explodeTarget;
-  for (let i = 0; i < 64; i++) if (palms.times[i] <= palms.clock - PALM_REWIND && palms.times[i] > best) { best = palms.times[i]; value = palms.values[i]; }
-  setExplode(best < 0 ? palms.first : value);
+/** Leaves the explosion where it was just before a hand opened. */
+function endFists() {
+  fists.active = false;
+  fists.time = fists.lost = 0;
+  fists.wait = true;
+  fists.flash = 1;
+  let best = -1, value = fists.first;
+  for (let i = 0; i < 64; i++) if (fists.times[i] <= fists.clock - FIST_REWIND && fists.times[i] > best) { best = fists.times[i]; value = fists.values[i]; }
+  setExplode(value);
 }
 
-/** Palm to palm around the model: moving them apart explodes it, together assembles it. Holding still locks it there. */
-function updatePalms(dt) {
-  const a = hands[0], b = hands[1], begin = !palms.active, strict = begin && !palms.wait;
-  // Starting is strict, so it never happens by chance. Going on is easy, because a palm seen edge-on is hard to track.
-  const face = strict ? 0.7 : 0.3, flat = strict ? 1.55 : 1.25;
-  const tracked = a.tracked && b.tracked, busy = a.pinching || b.pinching || ruler.on;
-  // Hands that let go of a pinch often face each other too.
-  if (busy) { palms.wait = true; palms.lost = 0; }
-  let ok = tracked && a.flat > flat && b.flat > flat && !busy && !a.sliding && !b.sliding, distance = 0;
-  if (ok) {
-    distance = _v.copy(b.palm).sub(a.palm).length();
-    _v.divideScalar(Math.max(distance, 0.001));
-    ok = a.facing.dot(_v) > face && b.facing.dot(_v) < -face;
-    _mid.addVectors(a.palm, b.palm).multiplyScalar(0.5);
+/** Two fists around the model: moving them apart explodes it, together assembles it. Opening a hand leaves it there. */
+function updateFists(dt) {
+  const a = hands[0], b = hands[1], tracked = a.tracked && b.tracked;
+  for (let i = 0; i < 2; i++) {
+    const h = hands[i];
+    h.pinched = h.pinching ? h.pinched + dt : 0;
+    // The hand that made a fist must open before it can pinch, so letting go never grabs the model.
+    if (h.blocked && h.tracked && h.curl > FIST_ON + 0.1 && h.gap > PINCH_OFF) h.blocked = false;
   }
-  if (ok && strict) {
-    const reach = current ? THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x : 0;
-    ok = !!current && !a.onPanel && !b.onPanel && _mid.distanceTo(holder.position) < reach + 0.2;
-  }
-  if (!ok) {
-    palms.time = 0;
-    palms.lost += dt;
-    const over = palms.lost > (tracked ? PALM_GRACE : TWO_HAND_GRACE);
-    if (palms.active && (busy || over)) endPalms(true);
-    else if (palms.wait && !busy && over) palms.wait = false;
-  } else {
-    palms.lost = 0;
-    if (strict) {
-      // Hands that are only passing by don't stay the same distance apart.
-      if (!palms.time || Math.abs(distance - palms.from) > 0.04) { palms.time = 0; palms.from = distance; }
-      palms.time += dt;
-      if (palms.time >= PALM_HOLD) {
-        palms.active = true;
-        palms.distance = palms.stillAt = distance;
-        palms.explode = palms.first = explodeTarget;
-        palms.still = palms.clock = palms.at = 0;
-        palms.times.fill(Infinity);
-        palms.mid.copy(_mid);
+  if (fists.active) {
+    const open = tracked && (a.curl > FIST_OFF || b.curl > FIST_OFF);
+    fists.lost = open || !tracked ? fists.lost + dt : 0;
+    if (ruler.on || fists.lost > (open ? 0.05 : TWO_HAND_GRACE)) endFists();
+    else if (tracked) {
+      let opening = false;
+      for (let i = 0; i < 2; i++) {
+        const h = hands[i];
+        opening = opening || h.curl > h.low + 0.12;
+        h.low += (h.curl - h.low) * (1 - Math.exp(-(h.curl < h.low ? 30 : 2) * dt));
       }
-    } else if (palms.active) {
-      // Past a limit the starting distance follows the hands, so turning back responds at once.
-      const wanted = palms.explode + (distance - palms.distance) / EXPLODE_TRAVEL;
-      setExplode(wanted);
-      palms.distance += (wanted - explodeTarget) * EXPLODE_TRAVEL;
-      palms.clock += dt;
-      palms.times[palms.at] = palms.clock;
-      palms.values[palms.at] = explodeTarget;
-      palms.at = (palms.at + 1) % 64;
-      if (Math.abs(distance - palms.stillAt) > 0.012) { palms.stillAt = distance; palms.still = 0; } else palms.still += dt;
-      // Both hands going the same way, up, down or back, are leaving.
-      _mid.sub(palms.mid);
-      const along = _mid.dot(_v);
-      if (_mid.lengthSq() - along * along > 0.08 * 0.08) endPalms(true);
-      else if (palms.still > PALM_STILL && Math.abs(explodeTarget - palms.first) > 0.03) { endPalms(false); palms.flash = 1; }
+      if (!opening) {
+        // Past a limit the starting distance follows the hands, so turning back responds at once.
+        const wanted = fists.explode + (a.palm.distanceTo(b.palm) - fists.distance) / EXPLODE_TRAVEL;
+        setExplode(wanted);
+        fists.distance += (wanted - explodeTarget) * EXPLODE_TRAVEL;
+        fists.clock += dt;
+        fists.times[fists.at] = fists.clock;
+        fists.values[fists.at] = explodeTarget;
+        fists.at = (fists.at + 1) % 64;
+      }
+    }
+  } else {
+    const both = tracked && a.curl < FIST_ON && b.curl < FIST_ON && a.index < FIST_ON && b.index < FIST_ON;
+    // A hand that was already holding something goes on holding it, even with its fingers curled.
+    if (ruler.on || a.drag || b.drag || a.pinched > 0.4 || b.pinched > 0.4) fists.wait = true;
+    else if (tracked && !both) fists.wait = false;
+    let start = both && !fists.wait && !!current && !a.sliding && !b.sliding;
+    if (start) {
+      const reach = THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x;
+      start = _mid.addVectors(a.palm, b.palm).multiplyScalar(0.5).distanceTo(holder.position) < reach + 0.2;
+    }
+    if (!start) fists.time = 0;
+    else {
+      if (!fists.time) {
+        // Closing the hands can look like two pinches for a moment: undo what they did.
+        if (two.active) { two.active = false; targetScale = two.scale; targetPos.copy(two.pos); }
+        fists.distance = a.palm.distanceTo(b.palm);
+        a.blocked = b.blocked = true;
+      }
+      fists.time += dt;
+      if (fists.time >= FIST_HOLD) {
+        fists.active = true;
+        fists.explode = fists.first = explodeTarget;
+        fists.lost = fists.flash = fists.clock = fists.at = 0;
+        fists.times.fill(Infinity);
+        a.low = a.curl;
+        b.low = b.curl;
+      }
     }
   }
-  // A ring grows on each palm while it is starting, and stays while it works.
-  // It turns green when the explosion is locked.
-  palms.flash = Math.max(0, palms.flash - dt / 1.2);
-  const size = palms.active ? 1 : palms.flash > 0 ? 1.15 : palms.time / PALM_HOLD * 0.6;
-  guide.mesh.visible = palms.active || palms.flash > 0 || palms.time > 0.08;
-  if (guide.mesh.visible && palms.flash === 0 && tracked) {
+  if (a.blocked) { a.pinching = false; a.pinched = 0; }
+  if (b.blocked) { b.pinching = false; b.pinched = 0; }
+
+  // A ring round each fist while it works. It turns green when the explosion is left there.
+  fists.flash = Math.max(0, fists.flash - dt / 1.2);
+  const size = fists.active ? 1 : fists.flash > 0 ? 1.1 : fists.time / FIST_HOLD * 0.6;
+  guide.mesh.visible = fists.active || fists.flash > 0;
+  if (guide.mesh.visible && fists.flash === 0 && tracked) {
     guide.mesh.position.addVectors(a.palm, b.palm).multiplyScalar(0.5);
     guide.mesh.position.y += 0.17;
     guide.mesh.quaternion.setFromRotationMatrix(_m.lookAt(camera.position, guide.mesh.position, desk.up));
   }
   for (let i = 0; i < 2; i++) {
-    const { mark, palm, facing } = hands[i];
+    const { mark, palm } = hands[i];
     mark.visible = size > 0;
     if (!size || !hands[i].tracked) continue;
-    mark.position.copy(palm).addScaledVector(facing, 0.03);
-    mark.quaternion.setFromUnitVectors(FORWARD, facing);
+    mark.position.copy(palm);
+    mark.quaternion.setFromRotationMatrix(_m.lookAt(camera.position, palm, desk.up));
     mark.scale.setScalar(size);
-    mark.material.color.setHex(palms.flash > 0 ? 0x30d158 : 0x5fe3ff);
+    mark.material.color.setHex(fists.flash > 0 ? 0x30d158 : 0x5fe3ff);
   }
 }
 const FORWARD = new THREE.Vector3(0, 0, 1);
@@ -1771,9 +1780,8 @@ const lengthText = (m) => (m >= 1 ? m.toLocaleString(talk.language, { minimumFra
 setInterval(() => {
   if (!guide.mesh.visible) return;
   const es = talk.language.startsWith('es'), percent = Math.round(explodeTarget * 100) + ' %';
-  const lines = palms.flash > 0 ? [es ? `Fijado: ${percent}` : `Locked: ${percent}`, es ? 'Ya puedes apartar las manos' : 'You can take your hands away']
-    : palms.active ? [es ? `Explotar: ${percent}` : `Explode: ${percent}`, es ? 'Separa o junta. Quédate quieto para fijar' : 'Apart or together. Hold still to lock']
-      : [es ? 'Espera…' : 'Wait…', es ? 'Palmas enfrentadas' : 'Palms facing each other'];
+  const lines = fists.active ? [es ? `Explotar: ${percent}` : `Explode: ${percent}`, es ? 'Separa o junta. Abre las manos para fijar' : 'Apart or together. Open your hands to lock']
+    : [es ? `Fijado: ${percent}` : `Locked: ${percent}`, ''];
   const text = lines.join();
   if (text !== guide.text) { guide.text = text; guide.redraw(lines); }
 }, 60);
@@ -1787,7 +1795,7 @@ setInterval(() => rulers.forEach((one, i) => {
 function readHand(h, dt) {
   let gap = 0;
   h.tracked = false;
-  h.flat = 0;
+  h.curl = h.index = 9;
   if (h.connected && h.isHand) {
     const j = h.joints.joints, thumb = j['thumb-tip'], index = j['index-finger-tip'], wrist = j.wrist;
     if (h.joints.visible && thumb?.visible && index?.visible && wrist?.visible) {
@@ -1796,7 +1804,7 @@ function readHand(h, dt) {
       h.pos.addVectors(thumb.position, index.position).multiplyScalar(0.5);
       h.quat.copy(wrist.quaternion);
       h.tip.copy(index.position);
-      readPalm(h, j);
+      readFist(h, j);
     }
   } else if (h.connected && h.ray.visible) {
     h.tracked = true;
@@ -1817,7 +1825,7 @@ function readHand(h, dt) {
   }
   h.lost = 0;
   h.gap = gap;
-  if (palms.active) { h.armed = h.sliding = h.onPanel = false; h.prevZ = -1; }     // the fingers are busy
+  if (fists.active || h.blocked) { h.armed = h.sliding = h.onPanel = false; h.prevZ = -1; }     // the fingers are busy
   else poke(h);
   // Hysteresis: inside the PINCH_ON..PINCH_OFF band the previous state is kept.
   if (h.pinching) {
@@ -1877,7 +1885,7 @@ function updateGestures(dt) {
   const hadA = a.pinching, hadB = b.pinching;
   readHand(a, dt);
   readHand(b, dt);
-  updatePalms(dt);
+  updateFists(dt);
 
   // The bars at the front of the board come before the model, which can reach over them.
   // With the ruler on, a ruler in reach comes before both.
@@ -2057,7 +2065,7 @@ renderer.setAnimationLoop((now, frame) => {
 
   if (current) {
     if (explodeNow !== explodeTarget) {
-      explodeNow = THREE.MathUtils.lerp(explodeNow, explodeTarget, 1 - Math.exp((palms.active ? -14 : -8) * dt));
+      explodeNow = THREE.MathUtils.lerp(explodeNow, explodeTarget, 1 - Math.exp((fists.active ? -14 : -8) * dt));
       if (Math.abs(explodeNow - explodeTarget) < 0.0005) explodeNow = explodeTarget;
       applyExplode(explodeNow);
     }
@@ -2291,7 +2299,7 @@ addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, palms, ruler, rulers,
+  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, ruler, rulers,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll, talk, describeDesk,
 };
