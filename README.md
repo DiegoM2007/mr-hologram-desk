@@ -100,6 +100,17 @@ The PC serves the whole desk, so models come from this folder. Claude Code runs 
 or run commands. The code and certificate stay in `.private/`. `--new-code` makes a new code, and `--local` opens the
 desk to this PC only.
 
+#### Voice on your PC
+
+The PC can also turn your speech into text, with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), instead of the
+headset's browser. Then the Quest doesn't beep, saying "Claude" is on from the start, and your voice stays on your network.
+
+1. Make a folder with the whisper.cpp release unpacked in `program/` and one model, such as `ggml-small-q5_1.bin`, in `models/`.
+2. Write the folder's path in `.private/bridge/whisper.txt`, or set `DESK_WHISPER`, and restart the bridge.
+
+While you are in AR with "Claude" turned on, each sentence the microphone picks up goes to the PC to check for the word.
+Recordings are never saved, and only what follows "Claude" is sent to Claude.
+
 ## Run locally
 
 ```

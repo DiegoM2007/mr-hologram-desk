@@ -6,11 +6,15 @@
 //
 // For your own use only: requests count against the plan that this PC's Claude Code is signed in to.
 // Claude gets no tools here, so it can't read files or run commands. It can only answer with model edits.
+//
+// With whisper.cpp on this PC, speech is turned into text here instead of in the headset's browser. Put its folder,
+// with program/ and models/ in it, in .private/bridge/whisper.txt or DESK_WHISPER. Recordings are never saved.
 import { spawn, execFileSync } from 'node:child_process';
-import { randomInt, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +28,7 @@ const MODEL = process.env.DESK_MODEL || 'sonnet';
 const CLAUDE = process.env.DESK_CLAUDE || 'claude';      // a .mjs file here is a fake, for tests
 const REPLY_LIMIT = 300_000;                             // ms
 const MAX_BODY = 200_000;                                // bytes
+const MAX_AUDIO = 700_000;                               // bytes, about 20 s
 const MAX_WRONG = 10;                                    // wrong codes, then the bridge must be restarted
 
 const PROTOCOL = `
@@ -153,6 +158,59 @@ async function reply(text) {
     ?? (() => { throw new Error('Claude’s reply could not be read. Try saying it another way.'); })();
 }
 
+/* --------------------------------------------------------------- Whisper */
+const whisperNote = path.join(PRIVATE, 'whisper.txt');
+const whisper = (() => {
+  const dir = process.env.DESK_WHISPER || (existsSync(whisperNote) ? readFileSync(whisperNote, 'utf8').trim() : '');
+  if (!dir) return null;
+  const program = ['program/Release/whisper-server.exe', 'program/whisper-server'].map((f) => path.join(dir, f)).find((f) => existsSync(f));
+  const models = path.join(dir, 'models');
+  const model = existsSync(models) && readdirSync(models).find((f) => f.endsWith('.bin'));
+  if (!program || !model) { console.error('Whisper was not found in ' + dir); return null; }
+  return { dir, program, model: path.join(models, model), child: null, url: null };
+})();
+/** Starts Whisper for this PC only, at an address that other programs and websites can't guess. */
+function startWhisper() {
+  if (whisper.url) return whisper.url;
+  const starting = whisper.url = (async () => {
+    const port = await new Promise((resolve, reject) => {
+      const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+    });
+    const secret = '/' + randomBytes(16).toString('hex');
+    const child = whisper.child = spawn(whisper.program, ['-m', whisper.model, '--host', '127.0.0.1', '--port', String(port), '--request-path', secret,
+      '-t', '6', '-nt', '-sns', '-nf'], { cwd: whisper.dir, windowsHide: true, stdio: 'ignore' });
+    let gone = false;
+    const end = () => { gone = true; if (whisper.url === starting) whisper.url = null; };
+    child.on('error', end).on('exit', end);
+    for (let i = 0; i < 150 && !gone; i++) {
+      try { await fetch(`http://127.0.0.1:${port}${secret}/`); return `http://127.0.0.1:${port}${secret}/inference`; }
+      catch { await new Promise((r) => setTimeout(r, 100)); }
+    }
+    end();
+    child.kill();
+    throw new Error('Whisper did not start on your PC.');
+  })();
+  return starting;
+}
+async function hear(wav, language) {
+  const form = new FormData();
+  form.append('file', new Blob([wav]), 'speech.wav');
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  form.append('language', language);
+  form.append('prompt', language === 'es' ? 'Le hablo a Claude.' : 'Talking to Claude.');
+  // Looking only at the length of the recording, instead of the usual 30 s, is about three times faster.
+  form.append('audio_ctx', String(Math.min(1500, Math.max(512, Math.ceil((wav.length / 32000) * 50) + 64))));
+  try {
+    const res = await fetch(await startWhisper(), { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
+    const { text } = await res.json();
+    if (typeof text !== 'string') throw new Error('no text');
+    // Whisper describes noise in brackets, and invents subtitle credits when nobody speaks.
+    const said = text.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪/g, ' ').replace(/\s+/g, ' ').trim();
+    return /amara\.org|subt[ií]tul|¡?suscr[ií]bete/i.test(said) || !/[\p{L}\p{N}]/u.test(said) ? '' : said;
+  } catch { throw new Error('Your PC could not turn that into text. Try again.'); }
+}
+
 /* ---------------------------------------------------------------- server */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
 
@@ -170,14 +228,18 @@ function serveFile(url, res) {
   if (name === 'index.html') res.end(readFileSync(file, 'utf8').replace('<head>', '<head>\n<meta name="claude-bridge" content="1">'));
   else createReadStream(file).pipe(res);
 }
-async function readBody(req) {
+async function readBytes(req, max) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
-    if ((size += chunk.length) > MAX_BODY) throw Object.assign(new Error('That request is too large.'), { status: 413 });
+    if ((size += chunk.length) > max) throw Object.assign(new Error('That request is too large.'), { status: 413 });
     chunks.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw Object.assign(new Error('Bad request.'), { status: 400 }); }
+  return Buffer.concat(chunks);
+}
+async function readBody(req) {
+  const bytes = await readBytes(req, MAX_BODY);
+  try { return JSON.parse(bytes.toString('utf8') || '{}'); } catch { throw Object.assign(new Error('Bad request.'), { status: 400 }); }
 }
 async function handle(req, res) {
   const url = new URL(req.url, 'http://desk');
@@ -186,11 +248,17 @@ async function handle(req, res) {
   try {
     if (req.method !== 'POST' || !url.pathname.startsWith('/claude/')) throw Object.assign(new Error('Not found.'), { status: 404 });
     checkCode(req.headers['x-desk-code']);          // a custom header, so other websites can't send it
+    if (url.pathname === '/claude/hear' && whisper) {
+      const wav = await readBytes(req, MAX_AUDIO);
+      if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF') throw Object.assign(new Error('Bad request.'), { status: 400 });
+      return send(200, { text: await hear(wav, url.searchParams.get('language') === 'en' ? 'en' : 'es') });
+    }
     const body = await readBody(req);
     if (url.pathname === '/claude/connect') {
       endSession();
       session = startSession();                     // warm, so the first request is quicker
-      return send(200, { ok: true, usage });
+      if (whisper) startWhisper().catch(() => {});
+      return send(200, { ok: true, usage, hears: !!whisper });
     }
     if (url.pathname !== '/claude/ask' || typeof body.text !== 'string') throw Object.assign(new Error('Bad request.'), { status: 400 });
     if (body.fresh && !session?.waiting) endSession();
@@ -225,6 +293,7 @@ const server = LOCAL ? http.createServer(handle) : https.createServer(certificat
 server.on('error', (err) => { console.error(err.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Is the bridge already running?` : err.message); process.exit(1); });
 server.listen(PORT, LOCAL ? '127.0.0.1' : process.env.DESK_HOST || '0.0.0.0', () => {
   const links = LOCAL ? [`http://localhost:${PORT}`] : lan.map((ip) => `https://${ip}:${PORT}`);
-  console.log(`\n  MR Hologram Desk, with Claude Code\n\n  Open:  ${links.join('\n     or  ')}\n  Code:  ${CODE.slice(0, 4)} ${CODE.slice(4)}\n\n  Keep this window open. Press Ctrl+C to stop.\n`);
+  console.log(`\n  MR Hologram Desk, with Claude Code\n\n  Open:  ${links.join('\n     or  ')}\n  Code:  ${CODE.slice(0, 4)} ${CODE.slice(4)}\n\n  Voice: ${whisper ? 'Whisper, on this PC' : 'the headset’s browser'}\n\n  Keep this window open. Press Ctrl+C to stop.\n`);
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { endSession(); process.exit(0); });
+process.on('exit', () => whisper?.child?.kill());

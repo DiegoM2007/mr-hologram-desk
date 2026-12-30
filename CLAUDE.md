@@ -8,6 +8,7 @@ Static WebXR app: the app is `index.html`, talking to Claude is `voice.js`, and
 - Never put an API key in the repo, or ask for one: the user types it on the page. Test `voice.js` with a fake API.
 - `tools/claude-bridge.mjs` lets Claude Code on the user's PC answer instead of an API key. Keep it tool-less, for the
   user's own use, and serving only `index.html`, `voice.js`, `workshop.js` and `models/`. Never print or commit its code or certificate.
+  With whisper.cpp it also turns speech into text. Keep Whisper on 127.0.0.1, and never save or log recordings or what was heard.
 - When `voice.js` or `workshop.js` changes, raise `?v=` in its import in `index.html`.
 - Code that Claude writes runs only in the sandboxed worker in `workshop.js`. Never run it in the page or on the PC.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.

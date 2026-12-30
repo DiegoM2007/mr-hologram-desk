@@ -127,7 +127,7 @@
           <label>Speech language <select id="language">
             <option value="es-ES">Español (España)</option><option value="es-MX">Español (México)</option><option value="en-US">English</option>
           </select></label>
-          <label class="check">Say “Claude” to talk in AR (the Quest beeps) <input id="wake" type="checkbox"></label>
+          <label class="check"><span>Say “Claude” to talk in AR<span id="wake-note"> (the Quest beeps)</span></span> <input id="wake" type="checkbox"></label>
           <button id="forget" type="button">Remove API key</button>
         </form>
         <p id="reply" role="status" hidden></p>
@@ -147,7 +147,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, saved as savedBuilds } from './workshop.js?v=1';   // raise v when workshop.js changes
-import { createTalk } from './voice.js?v=6';   // raise v when voice.js changes, so caches never mix versions
+import { createTalk } from './voice.js?v=7';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -1561,6 +1561,8 @@ function showUsage(usage) {
 }
 function showTalk({ state, caption, connected, usage }) {
   showUsage(usage);
+  $('wake').checked = talk.wake;
+  $('wake-note').hidden = talk.hears;
   if (talkButton.label !== TALK_LABEL[state]) { talkButton.label = TALK_LABEL[state]; talkButton.redraw(); }
   const text = state === 'thinking' ? talk.local('Thinking…') + ' ' + caption : caption;
   if (text !== shownCaption) { shownCaption = text; captionPlane.redraw(text); }
