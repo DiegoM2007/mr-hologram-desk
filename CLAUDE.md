@@ -5,6 +5,8 @@ Static WebXR app: the app is `index.html`, and talking to Claude is `voice.js`. 
 - AR passthrough only. Never add a VR fallback.
 - Allocate nothing in the render loop.
 - Never put an API key in the repo, or ask for one: the user types it on the page. Test `voice.js` with a fake API.
+- `tools/claude-bridge.mjs` lets Claude Code on the user's PC answer instead of an API key. Keep it tool-less, for the
+  user's own use, and serving only `index.html`, `voice.js` and `models/`. Never print or commit its code or certificate.
 - When `voice.js` changes, raise `?v=` in its import in `index.html`.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.
 

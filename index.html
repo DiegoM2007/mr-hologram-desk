@@ -112,7 +112,7 @@
       <summary>Talk to Claude</summary>
       <div class="fold">
         <form id="connect">
-          <label>Claude API key
+          <label><span id="key-label">Claude API key</span>
             <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" required></label>
           <label class="check">Remember on this device <input id="remember" type="checkbox"></label>
           <button type="submit">Connect</button>
@@ -144,7 +144,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
-import { createTalk } from './voice.js?v=1';   // raise v when voice.js changes, so caches never mix versions
+import { createTalk } from './voice.js?v=3';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -1388,7 +1388,16 @@ function undoButton() {
   shownCaption = undoEdits({}).split('.')[0] + '.';
   captionPlane.redraw(shownCaption);
 }
+const bridge = !!document.querySelector('meta[name="claude-bridge"]');   // served by tools/claude-bridge.mjs
+if (bridge) {
+  $('key-label').textContent = 'Code shown on your PC';
+  $('key').placeholder = '8 digits';
+  $('key').type = 'text';
+  $('key').inputMode = 'numeric';
+  $('forget').textContent = 'Disconnect';
+}
 const talk = createTalk({
+  bridge,
   desk: { state: describeDesk, beginTurn: () => { turnSaved = false; }, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
   onChange: showTalk,
 });

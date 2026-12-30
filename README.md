@@ -73,6 +73,20 @@ so use a key you can revoke. Never put a key in this repo.
 Speech recognition needs Quest Browser 158 or later. The browser may send your voice to its own speech service.
 Replies are always shown on the panel, and read aloud if the browser has a voice.
 
+### Without an API key
+
+If you use Claude Code on your PC, it can answer instead, using the plan it is signed in to. This is for your own use:
+don't share the link or code with other people.
+
+1. Sign in with `claude auth login`, then run `node tools/claude-bridge.mjs` and keep that window open.
+2. On the headset, on the same network, open the `https://` address it shows. The browser warns that the certificate
+   is unknown, because your PC made it itself.
+3. Under **Talk to Claude**, type the code from the window and press **Connect**.
+
+The PC serves the whole desk, so models come from this folder. Claude Code runs with no tools: it can't read files
+or run commands. The code and certificate stay in `.private/`. `--new-code` makes a new code, and `--local` opens the
+desk to this PC only.
+
 ## Run locally
 
 ```
