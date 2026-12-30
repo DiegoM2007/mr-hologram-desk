@@ -148,8 +148,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, pack, unpack, saved as savedBuilds } from './workshop.js?v=2';   // raise v when workshop.js changes
-import { createBody, measure } from './physics.js?v=3';   // raise v when physics.js changes
-import { createTalk } from './voice.js?v=13';   // raise v when voice.js changes, so caches never mix versions
+import { createBody, measure } from './physics.js?v=4';   // raise v when physics.js changes
+import { createTalk } from './voice.js?v=14';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -264,20 +264,20 @@ const spin = { value: 0 }, work = { value: 0 }, reveal = { value: 0 };
 let working = false;
 
 /* A floating board with a grid, which the model stands on. The two bars at its front edge raise and lower it.
-   It reaches away from the user, so the panel stays clear of it and the model stays within reach. */
-const BOARD = 1, BOARD_BACK = 0.28, BEAM = 0.44, BOARD_Y = -0.27, BOARD_LOW = -0.75, BOARD_HIGH = 0.15;      // (m), from the desk origin
+   It is long from left to right. It reaches away from the user, so the panel stays clear of it and the model stays within reach. */
+const BOARD_W = 2, BOARD_D = 1, BOARD_BACK = 0.28, BEAM = 0.44, BOARD_Y = -0.27, BOARD_LOW = -0.75, BOARD_HIGH = 0.15;      // (m), from the desk origin
 const board = new THREE.Group();
 board.position.set(0, BOARD_Y, -BOARD_BACK);
 desk.add(board);
 let boardY = BOARD_Y;
 const slab = new THREE.Mesh(
-  new THREE.BoxGeometry(BOARD, 0.012, BOARD),
+  new THREE.BoxGeometry(BOARD_W, 0.012, BOARD_D),
   new THREE.MeshBasicMaterial({ color: 0x10202b, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false }),
 );
 slab.position.y = -0.007;
 slab.renderOrder = -2;
 const grid = new THREE.Mesh(
-  new THREE.PlaneGeometry(BOARD, BOARD),
+  new THREE.PlaneGeometry(BOARD_W, BOARD_D),
   new THREE.ShaderMaterial({
     ...GLOW, side: THREE.DoubleSide,
     // shade: where the model is over the board, how wide it is, and how close. landing: 1 to 0 after it lands.
@@ -285,19 +285,19 @@ const grid = new THREE.Mesh(
     vertexShader: `varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
       uniform float spin, work, landing; uniform vec3 color; uniform vec4 shade; varying vec2 p;
-      const float HALF = ${(BOARD / 2).toFixed(3)}, CELL = ${(BOARD / 20).toFixed(4)};
+      const vec2 HALF = vec2(${(BOARD_W / 2).toFixed(3)}, ${(BOARD_D / 2).toFixed(3)}); const float CELL = 0.05;
       void main() {
         vec2 q = p / CELL, w = fwidth(q);
         vec2 near = abs(fract(q - 0.5) - 0.5);
         // Lines keep their width up close and fade instead of flickering far away.
         vec2 wide = max(w * 1.2, vec2(0.018)), on = (1.0 - smoothstep(wide * 0.5, wide * 1.5, near)) * min(vec2(1.0), 0.05 / w);
         float lines = max(on.x, on.y) * 0.5;
-        float edge = HALF - max(abs(p.x), abs(p.y));
+        vec2 inside = HALF - abs(p); float edge = min(inside.x, inside.y);
         float rim = 1.0 - smoothstep(0.002, 0.005, edge), halo = (1.0 - smoothstep(0.0, 0.05, edge)) * 0.16;
         float away = length(p - shade.xy);
         float under = (1.0 - smoothstep(shade.z * 0.3, shade.z + 0.02, away)) * shade.w;
         float ripple = (1.0 - smoothstep(0.0, 0.035, abs(away - (1.0 - landing) * 0.34))) * landing;
-        float turn = pow(fract((atan(p.y, p.x) - spin) / 6.2831853), 5.0) * work;
+        float turn = pow(fract((atan(p.y / HALF.y, p.x / HALF.x) - spin) / 6.2831853), 5.0) * work;
         float light = lines * (0.75 + under * 0.8 + ripple * 1.6) + rim * (0.85 + turn) + halo * (1.0 + turn * 3.0) + under * 0.1 + ripple * 0.12;
         gl_FragColor = vec4(color + turn * 0.25, light);
       }`,
@@ -309,7 +309,7 @@ board.add(slab, grid);
 const lifts = [-1, 1].map((side) => {
   const bar = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.1, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
   bar.rotation.z = Math.PI / 2;
-  bar.position.set(side * 0.36, -0.006, BOARD / 2 + 0.028);      // on both sides of the panel
+  bar.position.set(side * 0.36, -0.006, BOARD_D / 2 + 0.028);      // on both sides of the panel
   board.add(bar);
   return bar;
 });
@@ -523,7 +523,7 @@ const targetPos = desk.position.clone();
 const targetQuat = new THREE.Quaternion();
 let targetScale = 1;
 const body = createBody(targetPos, targetQuat, () => { grid.material.uniforms.landing.value = 1; });
-const floor = { x: 0, y: 0, z: 0, half: BOARD / 2, cos: 1, sin: 0, homeX: 0, homeZ: 0 };   // the top of the board, for the physics
+const floor = { x: 0, y: 0, z: 0, halfW: BOARD_W / 2, halfD: BOARD_D / 2, cos: 1, sin: 0, homeX: 0, homeZ: 0 };   // the top of the board, for the physics
 
 let models = [];
 let current = null;
@@ -1406,9 +1406,9 @@ function editModel({ model, size, move, explode, recenter, gravity: falls, ruler
     saveBoard();
     board.updateWorldMatrix(true, false);
     board.worldToLocal(targetPos.add(by));
-    const most = BOARD / 2 - 0.04;
-    targetPos.x = THREE.MathUtils.clamp(targetPos.x, -most, most);
-    targetPos.z = THREE.MathUtils.clamp(targetPos.z, -most, most);
+    const mostX = BOARD_W / 2 - 0.04, mostZ = BOARD_D / 2 - 0.04;
+    targetPos.x = THREE.MathUtils.clamp(targetPos.x, -mostX, mostX);
+    targetPos.z = THREE.MathUtils.clamp(targetPos.z, -mostZ, mostZ);
     board.localToWorld(targetPos);
   }
   if (amount !== null) setExplode(amount);
@@ -2122,7 +2122,7 @@ function updateDrag(h, mayStart, dt) {
       h.dragAt.copy(p);
     } else {
       board.worldToLocal(_v.copy(h.pos));
-      if (Math.abs(_v.y) < 0.06 && Math.max(Math.abs(_v.x), Math.abs(_v.z)) < BOARD / 2 + 0.04) {
+      if (Math.abs(_v.y) < 0.06 && Math.abs(_v.x) < BOARD_W / 2 + 0.04 && Math.abs(_v.z) < BOARD_D / 2 + 0.04) {
         h.drag = board;
         h.dragAt.copy(desk.position).sub(h.pos);
       }

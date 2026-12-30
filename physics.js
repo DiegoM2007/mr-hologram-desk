@@ -117,7 +117,7 @@ export function createBody(pos, quat, onHit = () => {}) {
   }
   const over = (board, x, z) => {
     const dx = x - board.x, dz = z - board.z;
-    return Math.abs(dx * board.cos - dz * board.sin) <= board.half && Math.abs(dx * board.sin + dz * board.cos) <= board.half;
+    return Math.abs(dx * board.cos - dz * board.sin) <= board.halfW && Math.abs(dx * board.sin + dz * board.cos) <= board.halfD;
   };
   /** Turns point i of the model, or of its stand, into tx ty tz. */
   function corner(i, scale, explode) {
@@ -165,7 +165,7 @@ export function createBody(pos, quat, onHit = () => {}) {
     const friction = held ? FRICTION : 0;
     if (contacts && !held) {                                 // over the edge: it slides off, away from the board
       const dx = x - board.x, dz = z - board.z, lx = dx * board.cos - dz * board.sin, lz = dx * board.sin + dz * board.cos;
-      const ox = Math.abs(lx) > board.half ? Math.sign(lx) : 0, oz = Math.abs(lz) > board.half ? Math.sign(lz) : 0;
+      const ox = Math.abs(lx) > board.halfW ? Math.sign(lx) : 0, oz = Math.abs(lz) > board.halfD ? Math.sign(lz) : 0;
       vx += (ox * board.cos + oz * board.sin) * SLIDE * h;
       vz += (oz * board.cos - ox * board.sin) * SLIDE * h;
     }
@@ -224,7 +224,7 @@ export function createBody(pos, quat, onHit = () => {}) {
       upright = ty > UPRIGHT;
     },
     /**
-     * shown is the object on screen. board: { x, y, z, half, cos, sin, homeX, homeZ }, with y at its top.
+     * shown is the object on screen. board: { x, y, z, halfW, halfD, cos, sin, homeX, homeZ }, with y at its top.
      * A model that fell off comes back at homeX, homeZ.
      * Moves pos and quat, and says whether shown must copy them exactly instead of gliding there.
      */
