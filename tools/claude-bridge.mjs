@@ -274,7 +274,7 @@ function serveFile(url, res) {
   let name;
   try { name = decodeURIComponent(url.pathname).slice(1) || 'index.html'; } catch { name = ''; }
   // Only the app itself, never the rest of this folder.
-  const allowed = name === 'index.html' || name === 'voice.js' || name === 'workshop.js' || /^models\/(?!.*(^|\/)\.)[^\\:]+$/.test(name);
+  const allowed = name === 'index.html' || name === 'voice.js' || name === 'workshop.js' || name === 'physics.js' || /^models\/(?!.*(^|\/)\.)[^\\:]+$/.test(name);
   const file = path.join(ROOT, name);
   if (!allowed || !TYPES[path.extname(file)] || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
     res.writeHead(404).end('Not found');

@@ -101,6 +101,7 @@
       <div class="fold">
         <label>Model <select id="model"></select></label>
         <label>Explode <input id="explode" type="range" min="0" max="1" step="0.001" value="0"></label>
+        <label>Board height <input id="height" type="range" min="-48" max="42" step="1" value="0"></label>
         <label class="check">Hologram accent <input id="holo" type="checkbox" checked></label>
         <div class="row">
           <button id="reset" type="button">Reset</button>
@@ -147,7 +148,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, pack, unpack, saved as savedBuilds } from './workshop.js?v=2';   // raise v when workshop.js changes
-import { createTalk } from './voice.js?v=9';   // raise v when voice.js changes, so caches never mix versions
+import { createBody, measure } from './physics.js?v=1';   // raise v when physics.js changes
+import { createTalk } from './voice.js?v=10';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -245,41 +247,67 @@ const fresnelMaterial = new THREE.ShaderMaterial({
 const edgeMaterial = new THREE.LineBasicMaterial({ ...GLOW, color: 0x5fe3ff, opacity: 0.28, toneMapped: false });
 
 /* -------------------------------------------------------------------- desk */
-// The desk origin is the model's rest position (its centre).
+// The desk origin is about where the middle of a model is.
 const desk = new THREE.Group();
 desk.position.set(0, DESK_HEIGHT, -DESK_DISTANCE);
 scene.add(desk);
 
-// While Claude works the ring turns faster and light rises from it. `work` goes from 0 to 1.
+// While Claude works a light runs round the board and more rises from it. `work` goes from 0 to 1.
 const spin = { value: 0 }, work = { value: 0 }, reveal = { value: 0 };
 let working = false;
-const ring = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.5, 0.5),
+
+/* A floating board with a grid, which the model stands on. The two bars at its sides raise and lower it. */
+const BOARD = 0.44, BOARD_Y = -0.27, BOARD_LOW = -0.75, BOARD_HIGH = 0.15;      // width, and height from the desk origin (m)
+const board = new THREE.Group();
+board.position.y = BOARD_Y;
+desk.add(board);
+let boardY = BOARD_Y;
+const slab = new THREE.Mesh(
+  new THREE.BoxGeometry(BOARD, 0.012, BOARD),
+  new THREE.MeshBasicMaterial({ color: 0x10202b, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false }),
+);
+slab.position.y = -0.007;
+slab.renderOrder = -2;
+const grid = new THREE.Mesh(
+  new THREE.PlaneGeometry(BOARD, BOARD),
   new THREE.ShaderMaterial({
     ...GLOW, side: THREE.DoubleSide,
-    uniforms: { time, spin, work, color: { value: new THREE.Color(0x49d6ff) } },
-    vertexShader: 'varying vec2 p; void main() { p = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    // shade: where the model is over the board, how wide it is, and how close. landing: 1 to 0 after it lands.
+    uniforms: { spin, work, shade: { value: new THREE.Vector4() }, landing: { value: 0 }, color: { value: new THREE.Color(0x49d6ff) } },
+    vertexShader: `varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
-      uniform float time, spin, work; uniform vec3 color; varying vec2 p;
-      float band(float r, float at, float w) { return 1.0 - smoothstep(0.0, w, abs(r - at)); }
+      uniform float spin, work, landing; uniform vec3 color; uniform vec4 shade; varying vec2 p;
+      const float HALF = ${(BOARD / 2).toFixed(3)}, CELL = ${(BOARD / 8).toFixed(4)};
       void main() {
-        float r = length(p), a = atan(p.y, p.x);
-        float main_ = band(r, 0.82, 0.018);
-        float halo = band(r, 0.82, 0.17) * 0.28;
-        float dash = band(r, 0.70, 0.014) * smoothstep(0.1, 0.25, sin(a * 24.0 + spin)) * 0.7;
-        float arc = band(r, 0.92, 0.012) * smoothstep(0.2, 0.3, sin(a * 3.0 - spin * 0.6)) * 0.8;
-        float fill = (1.0 - smoothstep(0.0, 0.8, r)) * 0.10;
-        float sweep = band(r, 0.82, 0.06) * pow(fract((a - spin) / 6.2831853), 5.0) * work * 1.6;
-        gl_FragColor = vec4(color + sweep * 0.3, (main_ + halo + dash + arc + fill + sweep) * (0.88 + 0.12 * sin(time * 1.6)));
+        vec2 q = p / CELL, w = fwidth(q);
+        vec2 near = abs(fract(q - 0.5) - 0.5);
+        // Lines keep their width up close and fade instead of flickering far away.
+        vec2 wide = max(w * 1.2, vec2(0.018)), on = (1.0 - smoothstep(wide * 0.5, wide * 1.5, near)) * min(vec2(1.0), 0.05 / w);
+        float lines = max(on.x, on.y) * 0.5;
+        float edge = HALF - max(abs(p.x), abs(p.y));
+        float rim = 1.0 - smoothstep(0.002, 0.005, edge), halo = (1.0 - smoothstep(0.0, 0.05, edge)) * 0.16;
+        float away = length(p - shade.xy);
+        float under = (1.0 - smoothstep(shade.z * 0.3, shade.z + 0.02, away)) * shade.w;
+        float ripple = (1.0 - smoothstep(0.0, 0.035, abs(away - (1.0 - landing) * 0.34))) * landing;
+        float turn = pow(fract((atan(p.y, p.x) - spin) / 6.2831853), 5.0) * work;
+        float light = lines * (0.75 + under * 0.8 + ripple * 1.6) + rim * (0.85 + turn) + halo * (1.0 + turn * 3.0) + under * 0.1 + ripple * 0.12;
+        gl_FragColor = vec4(color + turn * 0.25, light);
       }`,
   }),
 );
-ring.rotation.x = -Math.PI / 2;
-ring.position.y = -0.27;
-desk.add(ring);
+grid.rotation.x = -Math.PI / 2;
+grid.renderOrder = -1;
+board.add(slab, grid);
+const lifts = [-1, 1].map((side) => {
+  const bar = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.1, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
+  bar.rotation.x = Math.PI / 2;
+  bar.position.set(side * (BOARD / 2 + 0.028), -0.006, 0);
+  board.add(bar);
+  return bar;
+});
 const RISE = 0.46;
 const beam = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.205, 0.205, RISE, 64, 1, true),
+  new THREE.CylinderGeometry(BOARD * 0.69, BOARD * 0.69, RISE, 4, 1, true, Math.PI / 4),   // four sides, just inside the board
   new THREE.ShaderMaterial({
     ...GLOW, side: THREE.DoubleSide,
     uniforms: { spin, work, reveal, color: { value: new THREE.Color(0x49d6ff) } },
@@ -297,9 +325,9 @@ const beam = new THREE.Mesh(
       }`,
   }),
 );
-beam.position.y = ring.position.y + RISE / 2;
+beam.position.y = RISE / 2;
 beam.visible = false;
-desk.add(beam);
+board.add(beam);
 
 /* ----------------------------------------------------------- pokeable panel */
 // One glass window with four rows, and a bar for Claude below it. All sizes are in metres.
@@ -481,9 +509,12 @@ const hits = (b, p) => b.mesh.visible && (!unlocked || b === lockButton || b ===
 const holder = new THREE.Group();
 holder.position.copy(desk.position);
 scene.add(holder);
+// Gravity moves this target too, whenever no hand holds the model.
 const targetPos = desk.position.clone();
 const targetQuat = new THREE.Quaternion();
 let targetScale = 1;
+const body = createBody(targetPos, targetQuat, () => { grid.material.uniforms.landing.value = 1; });
+const floor = { x: 0, y: 0, z: 0, half: BOARD / 2, cos: 1, sin: 0 };   // the top of the board, for the physics
 
 let models = [];
 let current = null;
@@ -498,10 +529,32 @@ function setExplode(v) {
   explodeTarget = THREE.MathUtils.clamp(v, 0, 1);
   if (!renderer.xr.isPresenting) ui.explode.value = explodeTarget;
 }
+/** The outline that the physics uses. Call it with true when the shape of the shown model has changed. */
+function measureModel(changed = false) {
+  if (current.outline && !changed) { body.shape = current.outline; return; }
+  const { pivot, parts } = current, inverse = new THREE.Matrix4(), poses = [];
+  for (const amount of [0, 1]) {
+    applyExplode(amount);
+    pivot.updateWorldMatrix(true, true);
+    inverse.copy(pivot.matrixWorld).invert().premultiply(pivot.matrix);
+    poses.push(parts.map(({ mesh }) => new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld)));
+  }
+  applyExplode(explodeNow);
+  const seen = parts.map(({ mesh }, i) => ({ mesh, from: poses[0][i], to: poses[1][i] }))
+    .filter(({ mesh }) => mesh.visible && mesh.geometry?.attributes.position?.count);
+  body.shape = current.outline = seen.length ? measure(THREE, seen) : null;
+}
+function setBoard(y) {
+  boardY = THREE.MathUtils.clamp(y, BOARD_LOW, BOARD_HIGH);
+  if (!renderer.xr.isPresenting) $('height').value = Math.round((boardY - BOARD_Y) * 100);
+}
+const BOARD_KEY = 'hologram-desk-board';
+function saveBoard() { try { localStorage.setItem(BOARD_KEY, boardY.toFixed(3)); } catch { /* private mode */ } }
 function goHome() {
   targetPos.copy(desk.position);
   targetQuat.copy(desk.quaternion);
   targetScale = 1;
+  body.rest();
 }
 function resetModel() {
   setExplode(0);
@@ -509,7 +562,7 @@ function resetModel() {
   dropAll();
 }
 function describe() {
-  if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch the panel or the ring to move it']); return; }
+  if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch the panel or the board to move it']); return; }
   if (!current) return;
   const n = current.parts.length;
   const detail = `${n === 1 ? 'One part, nothing to explode' : n + ' parts'}  ·  ${models.indexOf(current) + 1} of ${models.length}`;
@@ -524,6 +577,13 @@ function show(index) {
   applyExplode(0);
   applyHologram();
   holder.add(current.pivot);
+  measureModel();
+  if (body.mode !== 'held') {
+    // Whatever way the last model had fallen, the next one stands up in the same place.
+    _v.set(0, 0, 1).applyQuaternion(targetQuat);
+    targetQuat.setFromAxisAngle(desk.up, Math.atan2(_v.x, _v.z));
+    body.rest(true);
+  }
   ui.model.value = current.file;
   page = Math.floor(models.indexOf(current) / perPage());
   drawRows();
@@ -578,7 +638,7 @@ const mainButtons = [
 
 const resetButton = mainButtons.find((b) => b.label === 'Reset'), lockButton = mainButtons.find((b) => b.label === 'Unlock'), exitButton = mainButtons.at(-1);
 
-/* Unlocked: pinch the panel to move it, or the ring to move the whole desk. Other buttons rest. */
+/* Unlocked: pinch the panel to move it, or the board to move the whole desk. Other buttons rest. */
 const LAYOUT = 'hologram-desk-panel';
 function setUnlocked(on) {
   if (unlocked === on) return;
@@ -589,7 +649,7 @@ function setUnlocked(on) {
   lockButton.redraw();
   resetButton.redraw();
   grabBar.visible = on;
-  ring.material.uniforms.color.value.setHex(on ? 0xffffff : 0x49d6ff);
+  grid.material.uniforms.color.value.setHex(on ? 0xffffff : 0x49d6ff);
   if (!on) saveLayout();
   describe();
 }
@@ -600,6 +660,8 @@ function resetLayout() {
   dropAll();
   panelPos.copy(PANEL_HOME.pos);
   panelQuat.copy(PANEL_HOME.quat);
+  setBoard(BOARD_Y);
+  saveBoard();
   placePending = true;      // brings the desk in front of you
 }
 try {
@@ -608,6 +670,8 @@ try {
     panel.position.copy(panelPos.fromArray(kept).clampLength(0, PANEL_REACH));
     panel.quaternion.copy(panelQuat.fromArray(kept, 3).normalize());
   }
+  const height = parseFloat(localStorage.getItem(BOARD_KEY));
+  if (Number.isFinite(height)) { setBoard(height); board.position.y = boardY; }
 } catch { /* start from the usual place */ }
 
 /* The model list. With more models than rows, the last row turns the page. */
@@ -1134,7 +1198,8 @@ async function buildModel({ name, code, change = false }, signal) {
   undoStack.push({ turn, model, swap: { remove: model, add: replaced, showing: shown } });
   swapModels(replaced, model, model);
   keepBuild();
-  holder.scale.setScalar(targetScale * (change ? 0.85 : 0.05));      // it grows into place
+  holder.scale.setScalar(targetScale * (change ? 0.85 : 0.05));
+  if (body.mode !== 'held') body.rest(true);      // it grows into place
   reveal.value = 1;
   return 'Built. The desk now has:\n' + describeDesk();
 }
@@ -1237,6 +1302,7 @@ function editParts({ edits }) {
     }
   }
   applyExplode(explodeNow);
+  measureModel(true);
   keepBuild();
   return 'Done.';
 }
@@ -1247,11 +1313,20 @@ function editModel({ model, size, move, explode, recenter }) {
   const amount = explode === undefined ? null : number(explode, 0, 1, 'explode');
   const by = move ? worldMove(move) : null;
   snapshot();
-  undoStack.at(-1).posed ??= { scale: targetScale, explode: explodeTarget, pos: targetPos.clone(), quat: targetQuat.clone() };
+  undoStack.at(-1).posed ??= { scale: targetScale, explode: explodeTarget, pos: targetPos.clone(), quat: targetQuat.clone(), board: boardY };
   if (index >= 0 && models[index] !== current) show(index);
   if (recenter) goHome();
   if (scale) targetScale = scale;
-  if (by) targetPos.add(by);
+  if (by) {
+    // The board carries the model up and down, and its edges are as far as it goes.
+    setBoard(boardY + by.y);
+    saveBoard();
+    desk.worldToLocal(targetPos.add(by));
+    const most = BOARD / 2 - 0.04;
+    targetPos.x = THREE.MathUtils.clamp(targetPos.x, -most, most);
+    targetPos.z = THREE.MathUtils.clamp(targetPos.z, -most, most);
+    desk.localToWorld(targetPos);
+  }
   if (amount !== null) setExplode(amount);
   return index >= 0 ? 'Done. The desk now has:\n' + describeDesk() : 'Done.';
 }
@@ -1278,8 +1353,13 @@ function undoEdits({ all }) {
     targetPos.copy(placed.pos);
     targetQuat.copy(placed.quat);
     setExplode(placed.explode);
+    setBoard(placed.board);
+    saveBoard();
+    if (body.mode !== 'held') body.rest();
   }
   applyExplode(explodeNow);
+  for (const s of steps) if (s.model) s.model.outline = null;
+  if (current) measureModel();
   keepBuild();
   return 'Undone. The desk now has:\n' + describeDesk();
 }
@@ -1317,6 +1397,38 @@ const hands = [makeHand(0), makeHand(1)];
 /* Scratch objects: nothing below this line allocates per frame. */
 const _v = new THREE.Vector3(), _mid = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 const two = { active: false, distance: 0, scale: 1, explode: 0, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
+const throwing = new THREE.Vector3(), lastPos = new THREE.Vector3();
+
+const LIFT_REACH = 0.06;         // how near a side bar a pinch takes it (m)
+function nearLift(h) {
+  board.worldToLocal(_v.copy(h.pos));
+  const bar = lifts[_v.x < 0 ? 0 : 1];
+  _v.sub(bar.position);
+  _v.z = Math.max(0, Math.abs(_v.z) - 0.05);      // anywhere along its length
+  return _v.length() < LIFT_REACH ? bar : null;
+}
+/** Decides who moves the model: a hand, or gravity once it is let go. */
+function updateBody(dt) {
+  desk.updateMatrixWorld();
+  board.getWorldPosition(_mid);
+  floor.x = _mid.x; floor.y = _mid.y; floor.z = _mid.z;
+  floor.cos = Math.cos(desk.rotation.y); floor.sin = Math.sin(desk.rotation.y);
+  // Exploding a model that stands on the board leaves it standing there.
+  const held = hands[0].grabbing || hands[1].grabbing || (two.active && !(explodeMode && body.mode === 'rest'));
+  if (held) {
+    if (body.mode !== 'held') { body.hold(); throwing.set(0, 0, 0); }
+    else if (dt > 0) throwing.lerp(_v.copy(holder.position).sub(lastPos).divideScalar(dt), 1 - Math.exp(-25 * dt));
+  } else if (body.mode === 'held') {
+    // It leaves the hand from where you see it. Tiny movements while letting go don't count as a throw.
+    targetPos.copy(holder.position);
+    targetQuat.copy(holder.quaternion);
+    if (throwing.length() < 0.25) throwing.set(0, 0, 0);
+    throwing.clampLength(0, 3);
+    body.release(throwing.x, throwing.y, throwing.z);
+  }
+  lastPos.copy(holder.position);
+  return body.step(dt, holder, holder.scale.x, explodeNow, floor);
+}
 
 function dropAll() {
   two.active = false;
@@ -1414,6 +1526,12 @@ function updateGestures(dt) {
   readHand(a, dt);
   readHand(b, dt);
 
+  // The bars at the sides of the board come before the model, which can reach over them.
+  if (!hadA && a.pinching && a.tracked && !two.active && nearLift(a)) startLift(a);
+  if (!hadB && b.pinching && b.tracked && !two.active && nearLift(b)) startLift(b);
+  updateLift(a);
+  updateLift(b);
+
   // A relaxed hand can look like a pinch, so both must have closed near the model.
   if (a.pinching && !hadA) a.near = nearModel(a, TWO_HAND_MARGIN);
   if (b.pinching && !hadB) b.near = nearModel(b, TWO_HAND_MARGIN);
@@ -1452,6 +1570,16 @@ function updateGestures(dt) {
   updateGrab(b, !hadB);
 }
 
+function startLift(h) {
+  h.drag = lifts;
+  h.dragAt.y = boardY - h.pos.y;
+}
+function updateLift(h) {
+  if (h.drag !== lifts) return;
+  if (!h.pinching) { h.drag = null; saveBoard(); }
+  else if (h.tracked) setBoard(h.pos.y + h.dragAt.y);
+}
+
 function updateDrag(h, mayStart, dt) {
   if (!h.pinching) { h.drag = null; return; }
   if (!h.tracked) return;
@@ -1461,15 +1589,14 @@ function updateDrag(h, mayStart, dt) {
       h.drag = panel;
       h.dragAt.copy(p);
     } else {
-      ring.getWorldPosition(_mid);
-      _v.copy(h.pos).sub(_mid);
-      if (Math.abs(_v.y) < 0.06 && Math.hypot(_v.x, _v.z) < 0.29) {
-        h.drag = ring;
+      board.worldToLocal(_v.copy(h.pos));
+      if (Math.abs(_v.y) < 0.06 && Math.max(Math.abs(_v.x), Math.abs(_v.z)) < BOARD / 2 + 0.04) {
+        h.drag = board;
         h.dragAt.copy(desk.position).sub(h.pos);
       }
     }
   }
-  if (h.drag === ring) {
+  if (h.drag === board) {
     _v.copy(h.pos).add(h.dragAt).sub(desk.position).multiplyScalar(1 - Math.exp(-18 * dt));
     desk.position.add(_v);
     targetPos.add(_v);
@@ -1549,12 +1676,27 @@ renderer.setAnimationLoop((now, frame) => {
   }
 
   const ease = 1 - Math.exp(-18 * dt);
+  board.position.y += (boardY - board.position.y) * ease;
+  for (let i = 0; i < 2; i++) {
+    const inUse = hands[0].drag === lifts || hands[1].drag === lifts || (frame && ((hands[0].tracked && nearLift(hands[0]) === lifts[i]) || (hands[1].tracked && nearLift(hands[1]) === lifts[i])));
+    lifts[i].material.color.setHex(inUse ? 0x5fe3ff : 0xffffff);
+  }
   panel.position.lerp(panelPos, ease);
   panel.quaternion.slerp(panelQuat, ease);
   grabBar.material.color.setHex(hands[0].drag === panel || hands[1].drag === panel ? 0x5fe3ff : 0xffffff);
-  holder.position.lerp(targetPos, ease);
-  holder.quaternion.slerp(targetQuat, ease);
+  if (updateBody(dt)) {          // gravity: shown exactly where it is
+    holder.position.copy(targetPos);
+    holder.quaternion.copy(targetQuat);
+  } else {
+    holder.position.lerp(targetPos, ease);
+    holder.quaternion.slerp(targetQuat, ease);
+  }
   holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x, targetScale, reveal.value > 0 ? 1 - Math.exp(-7 * dt) : ease));
+
+  const { shade, landing } = grid.material.uniforms, reach = MODEL_RADIUS * holder.scale.x;
+  landing.value = Math.max(0, landing.value - dt / 0.6);
+  board.worldToLocal(_v.copy(holder.position));
+  shade.value.set(_v.x, -_v.z, reach, current && _v.y > 0 ? 1 - THREE.MathUtils.clamp((_v.y - reach) / 0.3, 0, 1) : 0);
 
   if (current) {
     if (explodeNow !== explodeTarget) {
@@ -1634,6 +1776,7 @@ function leaveXR() {
     camera.quaternion.copy(saved.quat);
     orbit.enabled = true;
     ui.explode.value = explodeTarget;
+    setBoard(boardY);
     ui.enter.disabled = false;
     resize();
     if (!ui.hint.textContent) detectXR();
@@ -1645,6 +1788,7 @@ ui.enter.addEventListener('click', enterXR);
 ui.explode.addEventListener('input', () => setExplode(ui.explode.valueAsNumber));
 ui.model.addEventListener('change', () => show(models.findIndex((m) => m.file === ui.model.value)));
 ui.holo.addEventListener('change', () => setHologram(ui.holo.checked));
+$('height').addEventListener('input', () => { setBoard(BOARD_Y + $('height').valueAsNumber / 100); saveBoard(); });
 $('reset').addEventListener('click', resetModel);
 $('reload').addEventListener('click', loadAll);
 
@@ -1692,7 +1836,7 @@ function showUsage(usage) {
   meter.redraw(items);
   $('usage').textContent = typeof items === 'string' ? items : (es ? 'Uso de tu plan de Claude: ' : 'Your Claude plan: ') + items.map((i) => i.label + (i.detail ? ` (${i.detail})` : '')).join(' · ');
 }
-/* The light on the ring and the seconds on the panel. Quick changes finish before either appears. */
+/* The light on the board and the seconds on the panel. Quick changes finish before either appears. */
 let stage = 'Thinking…', workFrom = 0, workTimer = 0, asked = '';
 function showWork() {
   if (!workFrom) return;
@@ -1787,7 +1931,7 @@ addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, holder, hands, buttons, two,
+  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll, talk, describeDesk,
 };

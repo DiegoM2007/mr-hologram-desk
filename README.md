@@ -45,15 +45,16 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 
 | Gesture | Result |
 | --- | --- |
-| Pinch near the model with one hand | Move and rotate |
+| Pinch near the model with one hand | Move and rotate. Let go and it falls onto the board; let go of it tilted and it tips over |
+| Pinch a white bar at the side of the board | Raise or lower the board, with the model on it |
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
 | Both hands with **Hands explode** on | Spread to explode, close to assemble |
 | Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
 | Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
-Poke **Unlock** to arrange things: pinch the panel to move it, or the ring to move the whole desk, then poke **Lock**.
-The panel's place is remembered. **Reset layout**, or holding the Meta button, brings everything back in front of you. Touch controllers also work: the trigger is the pinch.
+Poke **Unlock** to arrange things: pinch the panel to move it, or the board to move the whole desk, then poke **Lock**.
+The places of the panel and the board are remembered. A model that falls off the board comes back. **Reset layout**, or holding the Meta button, brings everything back in front of you. Touch controllers also work: the trigger is the pinch.
 
 ## Talk to Claude
 
