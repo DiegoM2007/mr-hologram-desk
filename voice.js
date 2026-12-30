@@ -169,7 +169,7 @@ export const TOOLS = [
         explode: { type: 'number', description: '0 is assembled, 1 is fully exploded' },
         recenter: { type: 'boolean', description: 'Put the model back at its normal place, angle and size' },
         gravity: { type: 'boolean', description: 'false lets the model float, true makes it fall onto the board' },
-        ruler: { type: 'boolean', description: 'true turns on the ruler, with which the user measures by pinching with both hands' },
+        ruler: { type: 'boolean', description: 'true turns on ruler mode, in which the user adds, moves and deletes rulers by hand; false leaves it, and the rulers stay' },
       },
     },
   },

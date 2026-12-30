@@ -48,9 +48,9 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Pinch near the model with one hand | Move and rotate. Let go and it falls onto the board; let go of it tilted and it tips over |
 | Pinch a white bar at the front of the board | Raise or lower the board, with the model on it |
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
-| Open hands, palm to palm around the model | Hold until a ring shows on each palm, then move them apart to explode, together to assemble |
+| Open hands, palm to palm around the model | Hold until a ring shows on each palm, then move them apart to explode, together to assemble. Hold still for half a second to lock it: the rings turn green |
 | Poke **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
-| Poke **Ruler**, then pinch with both hands | Measure between your hands. Pinch one end to move it. Imported models also show their real size |
+| Poke **Ruler**, then pinch with both hands | Add a ruler, up to 10. Pinch an end to stretch it, or its middle to move it. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. Imported models also show their real size |
 | Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
 | Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
