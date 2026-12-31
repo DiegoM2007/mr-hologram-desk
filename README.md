@@ -56,7 +56,8 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
 Poke **Unlock** to arrange things: pinch the panel to move it, or the board to move the whole desk. Pinch the board with both hands, far apart, to turn it as well. Then poke **Lock**.
-The places of the panel and the board are remembered. A model that falls off the board comes back. **Reset layout**, or holding the Meta button, brings everything back in front of you. Touch controllers also work: the trigger is the pinch.
+That fixes the board to its place in your room, so it is there again next time. If the headset doesn't recognise the place within ten seconds, or it is more than three metres away, the board starts in front of you.
+The place of the panel is remembered too. A model that falls off the board comes back. **Reset layout** forgets the fixed place and brings everything back in front of you. So does holding the Meta button when no place is fixed. Touch controllers also work: the trigger is the pinch.
 
 ## Talk to Claude
 

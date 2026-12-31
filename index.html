@@ -695,7 +695,7 @@ const mainButtons = [
   addButton('Ruler', 0, ROW_Y[2], 0.133, BTN_H, () => setRuler(!ruler.on), () => ruler.on),
   addButton('Hologram', INNER - 0.0665, ROW_Y[2], 0.133, BTN_H, () => setHologram(!hologram), () => hologram),
   addButton('Reset', -0.164, ROW_Y[3], 0.1, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
-  addButton('Unlock', -0.0547, ROW_Y[3], 0.1, BTN_H, () => setUnlocked(!unlocked), () => unlocked),
+  addButton('Unlock', -0.0547, ROW_Y[3], 0.1, BTN_H, () => { setUnlocked(!unlocked); if (!unlocked) fixed.save = renderer.xr.isPresenting; }, () => unlocked),
   addButton('Undo', 0.0547, ROW_Y[3], 0.1, BTN_H, () => undoButton()),
   addButton('Exit AR', 0.164, ROW_Y[3], 0.1, BTN_H, () => renderer.xr.getSession()?.end()),
 ];
@@ -777,6 +777,7 @@ function resetLayout() {
   board.rotation.y = 0;
   placeLifts(true);
   saveTurn();
+  forgetFixed();
   placePending = true;      // brings the desk in front of you
 }
 try {
@@ -2080,6 +2081,73 @@ function updateGrab(h, mayStart) {
 
 /* --------------------------------------------------------------- placement */
 let placePending = false, hasFloor = true;
+
+/* Poking Lock fixes the desk to that place in the room with an anchor, which the headset still knows in later sessions.
+   Only one is kept. Without it, or in another room, the desk starts in front of the user. */
+const FIXED = 'hologram-desk-anchor', FIXED_WAIT = 10, FIXED_FAR = 3;      // (s) to find it again, (m) from the user
+const fixed = { anchor: null, save: false, wait: 0, turn: 0 };
+const fixedId = (id) => {
+  try { return id === undefined ? localStorage.getItem(FIXED) : id ? localStorage.setItem(FIXED, id) : localStorage.removeItem(FIXED); } catch { return null; }
+};
+const dropAnchor = (session, id) => { if (id) session?.deletePersistentAnchor?.(id).catch(() => {}); };
+function forgetFixed() {
+  dropAnchor(renderer.xr.getSession(), fixedId());
+  fixedId('');
+  fixed.anchor = null;
+  fixed.save = false;
+  fixed.wait = 0;
+  fixed.turn++;
+}
+async function saveFixed(frame) {
+  const session = frame.session, turn = ++fixed.turn;
+  fixed.save = false;
+  fixed.wait = 0;
+  let text;
+  try {
+    const anchor = await frame.createAnchor(new XRRigidTransform(desk.position, desk.quaternion), renderer.xr.getReferenceSpace());
+    const id = await anchor.requestPersistentHandle();
+    if (turn !== fixed.turn) { dropAnchor(session, id); return; }      // it was moved again meanwhile
+    const old = fixedId();
+    fixedId(id);
+    fixed.anchor = anchor;
+    if (old !== id) dropAnchor(session, old);
+    text = ['Board fixed here', 'It will be in this place next time'];
+  } catch (err) {
+    if (turn !== fixed.turn) return;
+    console.warn('Could not fix the board to the room:', err);
+    text = ['Could not fix the board', 'Next time it starts in front of you'];
+  }
+  if (unlocked || !renderer.xr.isPresenting) return;
+  say(text[0], text);
+  setTimeout(describe, 3000);
+}
+function restoreFixed(session) {
+  const id = fixedId(), turn = ++fixed.turn;
+  fixed.anchor = null;
+  if (!id || !session.restorePersistentAnchor) return;
+  session.restorePersistentAnchor(id).then(
+    (anchor) => { if (turn === fixed.turn) fixed.anchor = anchor; },
+    (err) => console.warn('The place of the board was not found:', err),
+  );
+}
+/** Moves the desk to its fixed place, once the headset has recognised it. */
+function placeFixed(frame) {
+  if (!fixed.anchor || !frame.trackedAnchors?.has(fixed.anchor)) return;
+  const pose = frame.getPose(fixed.anchor.anchorSpace, renderer.xr.getReferenceSpace());
+  const viewer = pose && frame.getViewerPose(renderer.xr.getReferenceSpace());
+  if (!viewer) return;
+  fixed.wait = 0;
+  const { position: p, orientation: o } = pose.transform, at = viewer.transform.position;
+  if (Math.hypot(p.x - at.x, p.z - at.z) > FIXED_FAR) return;
+  _v.set(0, 0, 1).applyQuaternion(_q.set(o.x, o.y, o.z, o.w));
+  desk.rotation.y = Math.atan2(_v.x, _v.z);
+  desk.position.set(p.x, p.y, p.z);
+  dropAll();
+  placeLifts(true);
+  goHome();
+  holder.position.copy(targetPos);
+  holder.quaternion.copy(targetQuat);
+}
 try {
   const turned = JSON.parse(localStorage.getItem(TURN));
   if (turned?.length === 3 && turned.every(Number.isFinite)) {
@@ -2125,6 +2193,9 @@ renderer.setAnimationLoop((now, frame) => {
   for (let i = 0; i < buttons.length; i++) buttons[i].hover = false;
   if (frame) {
     if (placePending) placeDesk(frame);
+    if (fixed.save) saveFixed(frame);
+    if (unlocked) fixed.wait = 0;                 // the user is placing it now
+    else if (fixed.wait > 0) { fixed.wait -= dt; placeFixed(frame); }
     updateGestures(dt);
   } else {
     if (placePending) { placePending = false; goHome(); }
@@ -2208,7 +2279,7 @@ async function enterXR() {
   let session = null;
   try {
     session = await navigator.xr.requestSession('immersive-ar', {
-      optionalFeatures: ['local-floor', 'hand-tracking', 'hit-test'],
+      optionalFeatures: ['local-floor', 'hand-tracking', 'hit-test', 'anchors'],
     });
     if (session.environmentBlendMode === 'opaque') throw new Error('Passthrough is not available in this session.');
     hasFloor = session.enabledFeatures ? session.enabledFeatures.includes('local-floor') : true;
@@ -2218,8 +2289,10 @@ async function enterXR() {
     scene.background = null;   // before the first frame, so the room is never covered
     session.addEventListener('end', leaveXR);
     await renderer.xr.setSession(session);
-    // Holding the Meta button recentres the world: bring the desk along.
-    renderer.xr.getReferenceSpace().addEventListener('reset', () => { placePending = true; });
+    // Holding the Meta button recentres the world: bring the desk along, or keep it at its fixed place.
+    renderer.xr.getReferenceSpace().addEventListener('reset', () => { placePending = true; fixed.wait = FIXED_WAIT; });
+    restoreFixed(session);
+    fixed.wait = FIXED_WAIT;
     orbit.enabled = false;
     placePending = true;
   } catch (err) {
@@ -2232,6 +2305,9 @@ async function enterXR() {
 }
 
 function leaveXR() {
+  fixed.anchor = null;
+  fixed.save = false;
+  fixed.turn++;
   setUnlocked(false);
   setRuler(false);
   if (talk.state === 'listening') talk.stop();
@@ -2402,7 +2478,7 @@ addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, turning, ruler, rulers,
+  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, turning, fixed, ruler, rulers,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll, talk, describeDesk,
 };
