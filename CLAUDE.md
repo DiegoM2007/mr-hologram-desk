@@ -18,6 +18,7 @@ Static WebXR app: the app is `index.html`, talking to Claude is `voice.js`, and
 - The board can be empty: one slot stays, and `current` is null. Every visit starts that way.
 - The user's drawings are sent only when Claude calls `look_at_whiteboard` or `look_at_sketch` (3D pencil and rulers). The `<desk>` block only says how much is drawn.
 - Rulers with the same number in `tie` share a corner: move it with `moveCorner`, never one end alone.
+- The headset sees raised hands badly. `steady()` and `h.raise` smooth them and forgive a flickering pinch; hands at table height stay untouched.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.
 
 ## "Sync my models"

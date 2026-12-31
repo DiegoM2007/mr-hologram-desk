@@ -163,6 +163,9 @@ const SCALE_MIN = 0.2, SCALE_MAX = 4;
 const PINCH_ON = 0.018;         // tips closer than this start a pinch...
 const PINCH_OFF = 0.036;        // ...and must separate past this to end it
 const PEN_ON = 0.024, PEN_OFF = 0.042;      // the same while drawing: a looser pinch is enough
+// Looking or reaching up, the headset sees the fingers badly: they shake, and a pinch flickers. There (h.raise goes from 0 to 1)
+// a looser pinch is enough, it survives longer, and the hand is steadied.
+const RAISED = { on: 0.026, off: 0.055, open: 0.12, grace: 0.5, reach: 0.05 };
 const TRACKING_GRACE = 0.2;     // seconds a pinch survives lost tracking
 const GRAB_MARGIN = 0.08;       // how far outside the model a grab still counts (m)
 const TWO_HAND_MARGIN = 0.25;   // both pinches must begin this close to the model (m)
@@ -2666,7 +2669,7 @@ function makeHand(index) {
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
-    gap: 1, grip: 0, eager: false, snap: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, onWall: false, wallZ: -1, wallArmed: false, wallTip: new THREE.Vector3(), pen: pens[index], pinched: 0, blocked: false, palm: new THREE.Vector3(),
+    gap: 1, grip: 0, raise: 0, raw: new THREE.Vector3(), rawQuat: new THREE.Quaternion(), steadyPos: new THREE.Vector3(), steadyQuat: new THREE.Quaternion(), speed: 0, swing: 0, seen: false, jumped: 0, eager: false, snap: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, onWall: false, wallZ: -1, wallArmed: false, wallTip: new THREE.Vector3(), pen: pens[index], pinched: 0, blocked: false, palm: new THREE.Vector3(),
     mark: new THREE.Mesh(new THREE.RingGeometry(0.058, 0.063, 48), new THREE.MeshBasicMaterial({ color: 0x5fe3ff, side: THREE.DoubleSide, toneMapped: false })),
     cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
   };
@@ -3094,6 +3097,42 @@ setInterval(() => rulers.forEach((one, i) => {
   if (text !== one.text) { one.text = text; one.label.redraw(lines); }
 }), 100);
 
+/** Steadies a raised hand: small shaking goes, real movements stay. A held thing doesn't follow a sudden jump unless it lasts. */
+function steady(h, gap, dt) {
+  const away = Math.max(h.pos.distanceTo(camera.position), 0.1);
+  _w.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const up = THREE.MathUtils.clamp(Math.max((h.pos.y - camera.position.y) / away + 0.1, _w.y - 0.2) / 0.3, 0, 1);
+  h.raise += (up - h.raise) * (1 - Math.exp(-8 * dt));
+  if (!h.seen || h.raise < 0.02 || !(dt > 0)) {
+    h.raw.copy(h.pos); h.steadyPos.copy(h.pos);
+    h.rawQuat.copy(h.quat); h.steadyQuat.copy(h.quat);
+    h.speed = h.swing = h.jumped = 0;
+    h.seen = true;
+    return gap;
+  }
+  _w.copy(h.pos);      // where the headset says it is
+  const step = h.pos.distanceTo(h.raw);
+  if (h.pinching && step > 0.05 + 4 * dt && h.jumped < 0.15) {
+    h.jumped += dt;
+    h.pos.copy(h.steadyPos);
+    h.quat.copy(h.steadyQuat);
+    h.tip.add(h.pos).sub(_w);
+    return h.gap;
+  }
+  h.jumped = 0;
+  // From the way it really went, not from the shaking: a shake goes back and forth and adds up to little.
+  h.speed += (h.pos.distanceTo(h.steadyPos) - h.speed) * (1 - Math.exp(-30 * dt));
+  h.swing += (h.quat.angleTo(h.steadyQuat) - h.swing) * (1 - Math.exp(-30 * dt));
+  h.raw.copy(h.pos);
+  h.rawQuat.copy(h.quat);
+  h.steadyPos.lerp(h.pos, 1 - h.raise * Math.exp(-(8 + 900 * Math.max(0, h.speed - 0.004)) * dt));
+  h.steadyQuat.slerp(h.quat, 1 - h.raise * Math.exp(-(5 + 60 * Math.max(0, h.swing - 0.12)) * dt));
+  h.pos.copy(h.steadyPos);
+  h.quat.copy(h.steadyQuat);
+  h.tip.add(h.pos).sub(_w);
+  return THREE.MathUtils.lerp(gap, h.gap, h.raise * Math.exp(-30 * dt));
+}
+const raised = (h, normal, high) => normal + (Math.max(normal, high) - normal) * h.raise;
 function readHand(h, dt) {
   let gap = 0;
   h.tracked = h.onWall = false;
@@ -3120,13 +3159,14 @@ function readHand(h, dt) {
 
   if (!h.tracked) {
     h.lost += dt;
+    h.seen = false;
     h.armed = h.sliding = h.onPanel = false;
     h.prevZ = -1;
-    if (h.lost > (two.active ? TWO_HAND_GRACE : TRACKING_GRACE)) { h.pinching = false; h.wallArmed = false; }
+    if (h.lost > (two.active ? TWO_HAND_GRACE : raised(h, TRACKING_GRACE, RAISED.grace))) { h.pinching = false; h.wallArmed = false; }
     return;
   }
   h.lost = 0;
-  h.gap = gap;
+  h.gap = gap = steady(h, gap, dt);
   if (fists.active || h.blocked) { h.armed = h.sliding = h.onPanel = false; h.prevZ = -1; }     // the fingers are busy
   else {
     poke(h);
@@ -3135,10 +3175,10 @@ function readHand(h, dt) {
   // Hysteresis: inside the PINCH_ON..PINCH_OFF band the previous state is kept.
   if (h.pinching) {
     // A two-hand gesture also rides out a brief flicker.
-    h.open = gap < (h.drag === h.pen || h.drag === pencil ? PEN_OFF : PINCH_OFF) ? 0 : h.open + dt;
-    h.pinching = h.open === 0 || (two.active && h.open < TWO_HAND_RELEASE);
+    h.open = gap < raised(h, h.drag === h.pen || h.drag === pencil ? PEN_OFF : PINCH_OFF, RAISED.off) ? 0 : h.open + dt;
+    h.pinching = h.open === 0 || h.open < Math.max(two.active ? TWO_HAND_RELEASE : 0, RAISED.open * h.raise);
   }
-  else { h.pinching = gap < (h.eager ? PEN_ON : PINCH_ON) && ((!h.onPanel && !h.onWall) || unlocked); h.open = 0; }
+  else { h.pinching = gap < raised(h, h.eager ? PEN_ON : PINCH_ON, RAISED.on) && ((!h.onPanel && !h.onWall) || unlocked); h.open = 0; }
 }
 
 function poke(h) {
@@ -3193,7 +3233,7 @@ function pokeWall(h) {
 function nearModel(h, margin = GRAB_MARGIN) {
   if (!current) return false;
   const r = THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x;
-  return h.pos.distanceTo(holder.position) < r + margin;
+  return h.pos.distanceTo(holder.position) < r + margin + RAISED.reach * h.raise;
 }
 
 /** Selects the model nearest to a point, if one is within reach and no hand is busy with another. */
@@ -3428,7 +3468,8 @@ function updateDrag(h, mayStart, dt) {
 function updateGrab(h, mayStart) {
   if (!h.pinching) { h.grabbing = false; return; }
   if (!h.tracked || h.drag) return;
-  if (!h.grabbing && mayStart && nearModel(h)) startGrab(h);
+  // A raised hand may close just before it is there.
+  if (!h.grabbing && (mayStart || (h.raise > 0.3 && h.pinched < 0.3)) && nearModel(h)) startGrab(h);
   if (!h.grabbing) return;
   targetPos.copy(h.grabOffset).applyQuaternion(h.quat).add(h.pos);
   targetQuat.copy(h.quat).multiply(h.grabQuat);
