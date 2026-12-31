@@ -51,7 +51,7 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Close both fists around the model | Move them apart to explode, together to assemble. A sign shows how far. Open your hands to leave it there. Not while **Ruler** is on |
 | Poke **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
 | Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 10. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. Imported models also show their real size |
-| Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Paint by touching it with a fingertip, and pull the finger back to stop. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
+| Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Pinch within 10 cm of it to paint, like holding a marker, and open your fingers to stop. A ring shows where the line will go. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
 | Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
 | Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |

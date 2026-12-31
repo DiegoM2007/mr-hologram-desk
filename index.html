@@ -824,15 +824,14 @@ function drawRows() {
 }
 openList(false);
 
-/* A whiteboard to paint on with a fingertip. It stands apart from the desk, always upright, and Unlock moves it too.
+/* A whiteboard to paint on with a pinch, like holding a marker. It stands apart from the desk, always upright, and Unlock moves it too.
    A drawing is a list of short round-ended lines in buffers made here, so painting creates nothing and uploads little.
    Erased lines are only hidden, so Undo can show them again. */
 const WALL_W = 1.2, WALL_H = 0.8, WALL_BAR = 0.07, WALL_AWAY = 0.65, WALL_SIDE = THREE.MathUtils.degToRad(65);
 const INKS = [0x1c1c1e, 0xe0202b, 0x1769e0, 0x138a4b], ERASER = INKS.length;
 const LINE = [0.004, 0.011], RUB = [0.02, 0.05];      // how wide thin and thick lines are, and how far the eraser reaches (m)
-const PEN_DOWN = 0.006, PEN_UP = 0.014;               // a fingertip this near the surface starts to paint, and this far stops
-const PEN_THROUGH = 0.12;                             // nothing stops the finger, so it may sink in this far
-const PEN_LIFT = 0.022, PEN_AGAIN = 0.018;            // deep inside, pulling back this much lifts it, and pushing puts it down
+const PEN_NEAR = 0.1, PEN_FAR = 0.15;                 // a pinch this near the surface paints, and one that began there does up to here
+const PEN_OPEN = 0.01;                                // fingers opening this much have begun to let go (m)
 const MAX_LINES = 30000;
 const WALL_ON = 'hologram-desk-whiteboard', DRAWING = 'hologram-desk-drawing';
 const wall = new THREE.Group();
@@ -901,7 +900,7 @@ const pens = [0, 1].map(() => {
   dot.position.z = 0.003;
   dot.visible = false;
   wall.add(dot);
-  return { dot, down: false, armed: false, prevZ: -1, deep: 0, edge: 0, age: 0, x: 0, y: 0, lastX: 0, lastY: 0, inside: false, at: new THREE.Vector3() };
+  return { dot, down: false, grip: 0, x: 0, y: 0, lastX: 0, lastY: 0, at: new THREE.Vector3() };
 });
 const rangeOf = [{ start: 0, count: 0 }, { start: 0, count: 0 }];
 function touchLines(from, to) { art.from = Math.min(art.from, from); art.to = Math.max(art.to, to); }
@@ -999,8 +998,6 @@ function penDown(pen) {
   }
   art.down++;
   pen.down = true;
-  pen.age = 0;
-  pen.deep = pen.at.z;
   pen.x = pen.lastX = clampX(pen.at.x);
   pen.y = pen.lastY = clampY(pen.at.y);
   mark(pen.x, pen.y, pen.x, pen.y);
@@ -1008,43 +1005,25 @@ function penDown(pen) {
 function penUp(pen) {
   if (!pen.down) return;
   pen.down = false;
-  pen.edge = pen.at.z;
   if (--art.down === 0) endAction();
 }
-function liftPens() { for (const pen of pens) { penUp(pen); pen.armed = false; } }
-/** A fingertip at the whiteboard: it paints from touching the surface until it comes out or pulls back. */
-function movePen(h, pen, dt) {
-  const p = wall.worldToLocal(pen.at.copy(h.tip)), was = pen.prevZ;
-  pen.prevZ = p.z;
-  const over = Math.abs(p.x) < WALL_W / 2 && Math.abs(p.y) < WALL_H / 2;
-  h.onWall = p.z < 0.06 && p.z > -PEN_THROUGH && Math.abs(p.x) < WALL_W / 2 + 0.02 && p.y < WALL_H / 2 + 0.02 && p.y > -WALL_H / 2 - WALL_BAR - 0.03;
-  if (h.pinching || unlocked || p.z < -PEN_THROUGH) {
-    // A hand that only passed through the board leaves no mark.
-    const passed = pen.down && art.down === 1 && p.z < -PEN_THROUGH && pen.age < 0.3;
-    const actions = art.undos;
-    penUp(pen);
-    if (passed && art.undos === actions) undoPaint();
-    pen.armed = false;
-    return;
+function liftPens() { for (const pen of pens) penUp(pen); }
+/** A pinch that begins at the whiteboard paints until it opens. Meanwhile h.drag keeps that hand from taking anything else. */
+function movePen(h, fresh, dt) {
+  const pen = h.pen;
+  if (h.drag === pen && !h.pinching) h.drag = null;
+  if (!h.tracked) { if (!h.pinching) penUp(pen); return; }      // a brief dropout doesn't break the line
+  const p = wall.worldToLocal(pen.at.copy(h.pos));
+  const over = Math.abs(p.x) < WALL_W / 2 && Math.abs(p.y) < WALL_H / 2 && Math.abs(p.z) < (pen.down ? PEN_FAR : PEN_NEAR);
+  if (fresh && over && h.pinching && !unlocked && !h.drag && !h.onPanel && !h.blocked && !(ruler.on && h.over) && !nearModel(h, 0)) {
+    h.drag = pen;
+    pen.grip = h.gap;
   }
-  if (p.z > PEN_UP) pen.armed = true;
-  if (!pen.down) {
-    pen.edge = Math.max(pen.edge, p.z);
-    if (!over) { pen.edge = p.z; if (p.z < PEN_DOWN) pen.armed = false; return; }
-    // Coming from the front, or pushing again without having come all the way out. A closed fist doesn't paint.
-    const again = !pen.armed && pen.edge > -1 && was > -1 && p.z < pen.edge - PEN_AGAIN && p.z < PEN_DOWN && was < PEN_DOWN && pen.inside;
-    if (((pen.armed && p.z <= PEN_DOWN) || again) && h.index > 1.35) { pen.armed = false; pen.inside = true; penDown(pen); }
-    return;
-  }
-  pen.age += dt;
-  // How deep it is may drift while writing: only a clear pull back lifts it.
-  pen.deep = Math.min(p.z, pen.deep + 0.04 * dt);
-  if (p.z > PEN_UP || p.z > pen.deep + PEN_LIFT || !over) {
-    penUp(pen);
-    pen.inside = over && p.z <= PEN_UP;
-    pen.edge = p.z;
-    return;
-  }
+  if (h.drag !== pen || !over || fists.active) { penUp(pen); return; }
+  if (!pen.down) { penDown(pen); return; }
+  // Fingers that are opening move the pinch point: wait, so that the line gets no tail.
+  if (h.gap > Math.max(pen.grip, 0.012) + PEN_OPEN) return;
+  pen.grip = Math.min(h.gap, pen.grip + 0.02 * dt);
   const away = Math.hypot(p.x - pen.x, p.y - pen.y);
   if (away > 0.2) { pen.x = pen.lastX = p.x; pen.y = pen.lastY = p.y; return; }      // tracking jumped
   // Slow movements are smoothed more, because that is when a trembling line shows.
@@ -1057,15 +1036,15 @@ function movePen(h, pen, dt) {
   pen.lastY = pen.y;
 }
 function showPen(h, pen) {
-  const p = pen.at, erasing = art.tool === ERASER, near = p.z < 0.1 && p.z > -PEN_THROUGH;
-  pen.dot.visible = h.tracked && !h.pinching && !unlocked && near && Math.abs(p.x) < WALL_W / 2 && Math.abs(p.y) < WALL_H / 2;
+  const p = pen.at, erasing = art.tool === ERASER, near = Math.abs(p.z) < PEN_FAR;
+  pen.dot.visible = h.tracked && !unlocked && near && (pen.down || !h.pinching) && Math.abs(p.x) < WALL_W / 2 && Math.abs(p.y) < WALL_H / 2;
   if (!pen.dot.visible) return;
   const size = erasing ? RUB[art.thick ? 1 : 0] : LINE[art.thick ? 1 : 0] / 2 + 0.004;
-  pen.dot.scale.setScalar(size + (pen.down ? 0 : Math.max(0, p.z) * 0.2));
+  pen.dot.scale.setScalar(size + (pen.down ? 0 : Math.abs(p.z) * 0.2));
   pen.dot.position.x = pen.down ? pen.x : p.x;
   pen.dot.position.y = pen.down ? pen.y : p.y;
   pen.dot.material.color.setHex(erasing ? 0x6b6c74 : INKS[art.tool]);
-  pen.dot.material.opacity = pen.down ? 1 : 0.65;
+  pen.dot.material.opacity = pen.down ? 1 : Math.abs(p.z) < PEN_NEAR ? 0.75 : 0.3;
 }
 
 /* The drawing is kept in this browser: ten bytes a line, in twentieths of a millimetre. */
@@ -1110,12 +1089,12 @@ function setWall(on) {
   wall.visible = on;
   liftPens();
   try { localStorage.setItem(WALL_ON, on ? '1' : ''); } catch { /* private mode */ }
-  if (!on) { for (const h of hands) h.onWall = false; describe(); return; }
+  if (!on) { for (const h of hands) { h.onWall = false; if (h.drag === h.pen) h.drag = null; } describe(); return; }
   if (renderer.xr.isPresenting && !art.placed) {
     _v.set(0, 0, -1).applyQuaternion(camera.quaternion);
     placeWall(camera.position.x, camera.position.y, camera.position.z, Math.atan2(-_v.x, -_v.z));
   }
-  say('Whiteboard on. Paint with a fingertip', ['Whiteboard', art.placed ? 'Paint with a fingertip' : 'On your left. Paint with a fingertip']);
+  say('Whiteboard on. Pinch near it to paint', ['Whiteboard', art.placed ? 'Pinch near it to paint' : 'On your left. Pinch near it to paint']);
 }
 placeWall(0, 1.5, 0, 0);
 try {
@@ -1808,7 +1787,7 @@ function makeHand(index) {
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
-    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, onWall: false, wallZ: -1, wallArmed: false, pen: pens[index], pinched: 0, blocked: false, palm: new THREE.Vector3(),
+    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, onWall: false, wallZ: -1, wallArmed: false, wallTip: new THREE.Vector3(), pen: pens[index], pinched: 0, blocked: false, palm: new THREE.Vector3(),
     mark: new THREE.Mesh(new THREE.RingGeometry(0.058, 0.063, 48), new THREE.MeshBasicMaterial({ color: 0x5fe3ff, side: THREE.DoubleSide, toneMapped: false })),
     cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
   };
@@ -2170,15 +2149,15 @@ function readHand(h, dt) {
     h.lost += dt;
     h.armed = h.sliding = h.onPanel = false;
     h.prevZ = -1;
-    if (h.lost > (two.active ? TWO_HAND_GRACE : TRACKING_GRACE)) { h.pinching = false; penUp(h.pen); h.pen.armed = h.wallArmed = false; }
+    if (h.lost > (two.active ? TWO_HAND_GRACE : TRACKING_GRACE)) { h.pinching = false; h.wallArmed = false; }
     return;
   }
   h.lost = 0;
   h.gap = gap;
-  if (fists.active || h.blocked) { h.armed = h.sliding = h.onPanel = false; h.prevZ = -1; penUp(h.pen); }     // the fingers are busy
+  if (fists.active || h.blocked) { h.armed = h.sliding = h.onPanel = false; h.prevZ = -1; }     // the fingers are busy
   else {
     poke(h);
-    if (wall.visible) { movePen(h, h.pen, dt); pokeWall(h); }
+    if (wall.visible) pokeWall(h);
   }
   // Hysteresis: inside the PINCH_ON..PINCH_OFF band the previous state is kept.
   if (h.pinching) {
@@ -2221,8 +2200,9 @@ function poke(h) {
 
 /** The buttons under the whiteboard. */
 function pokeWall(h) {
-  const p = h.pen.at, was = h.wallZ;
+  const p = wall.worldToLocal(h.wallTip.copy(h.tip)), was = h.wallZ;
   h.wallZ = p.z;
+  h.onWall = Math.abs(p.z) < 0.05 && Math.abs(p.x) < WALL_W / 2 && Math.abs(p.y - wallY) < WALL_BAR / 2 + 0.01;      // busy poking
   if (h.pinching || Math.abs(p.y - wallY) > WALL_BAR || Math.abs(p.x) > WALL_W / 2) { h.wallArmed = false; return; }
   if (p.z > REARM_Z) h.wallArmed = true;
   const pressed = h.wallArmed && was > PRESS_Z && p.z <= PRESS_Z;
@@ -2261,8 +2241,9 @@ function updateGestures(dt) {
   // The bars at the front of the board come before the model, which can reach over them.
   // With the ruler on, a ruler in reach comes before both.
   if (ruler.on) { findRuler(a); findRuler(b); }
-  if (!hadA && a.pinching && a.tracked && !two.active && !(ruler.on && a.over) && nearLift(a)) startLift(a);
-  if (!hadB && b.pinching && b.tracked && !two.active && !(ruler.on && b.over) && nearLift(b)) startLift(b);
+  if (wall.visible) { movePen(a, !hadA, dt); movePen(b, !hadB, dt); }
+  if (!hadA && a.pinching && a.tracked && !a.drag && !two.active && !(ruler.on && a.over) && nearLift(a)) startLift(a);
+  if (!hadB && b.pinching && b.tracked && !b.drag && !two.active && !(ruler.on && b.over) && nearLift(b)) startLift(b);
   updateLift(a);
   updateLift(b);
   if (unlocked && wall.visible) updateWall(a, b, !hadA, !hadB, dt);
