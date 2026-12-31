@@ -153,7 +153,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { bake, build, pack, stl, unpack, saved as savedBuilds } from './workshop.js?v=3';   // raise v when workshop.js changes
 import { createBody, measure } from './physics.js?v=5';   // raise v when physics.js changes
-import { createTalk } from './voice.js?v=17';   // raise v when voice.js changes, so caches never mix versions
+import { createTalk } from './voice.js?v=18';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -188,6 +188,8 @@ const ES = {
   'Hologram': 'Holograma', 'True size': 'Tamaño real', 'Motion': 'Movimiento', 'Add': 'Añadir', 'Remove': 'Quitar', 'Reset model': 'Recolocar modelo', 'Settings': 'Ajustes', 'Reset layout': 'Recolocar todo', 'Unlock': 'Soltar', 'Lock': 'Fijar',
   '3D pencil': 'Lápiz 3D', 'Pinch in the air to draw': 'Pellizca en el aire para dibujar', 'Pinch a line to erase it': 'Pellizca una línea para borrarla',
   'The sketch is full': 'El dibujo está lleno', 'Bring two ends together to join them': 'Acerca dos puntas y se unen',
+  'Undone.': 'Deshecho.', 'There is nothing to undo.': 'No hay nada que deshacer.', 'New one': 'Nuevo', 'Empty board': 'Mesa vacía', 'Draw something, or ask Claude': 'Dibuja algo o pídeselo a Claude', 'Undo brings the models back': 'Deshacer devuelve los modelos',
+  'The board is empty.': 'La mesa está vacía.', 'Nothing chosen': 'Ninguno',
   'Undo': 'Deshacer', 'Exit AR': 'Salir de AR', 'Delete': 'Borrar', 'New': 'Nueva', 'Thick': 'Grueso', 'Eraser': 'Goma', 'Clear': 'Borrar todo',
   'Reload Models': 'Recargar modelos', 'Export STL': 'Exportar STL', 'More': 'Más', 'No rulers yet': 'Aún no hay reglas',
   'Talk': 'Hablar', 'Wait…': 'Espera…', 'Send': 'Enviar', 'Stop': 'Parar', 'Send now': 'Enviar ya',
@@ -196,7 +198,6 @@ const ES = {
   'Delete a ruler first': 'Borra antes una regla', 'Delete one first': 'Borra antes una',
   'One part, nothing to explode': 'Una sola pieza', 'parts': 'piezas', 'of': 'de', 'on the board': 'en la mesa',
   'The board is full': 'La mesa está llena', 'Take one off first': 'Quita antes uno',
-  'Only one model left': 'Solo queda un modelo', 'Add another one first': 'Añade antes otro',
   'True size unknown': 'Tamaño real desconocido', 'Tell Claude how big it is': 'Dile a Claude cuánto mide',
   'Nothing moves in this model': 'Este modelo no se mueve', 'Ask Claude to make it move': 'Pídele a Claude que lo mueva',
   'STL saved on your PC': 'STL guardado en tu PC', 'STL downloaded': 'STL descargado', 'Could not export': 'No se pudo exportar',
@@ -645,7 +646,7 @@ function select(slot) {
   selected = slot;
   two.active = false;
   if (!renderer.xr.isPresenting) ui.explode.value = explodeTarget;
-  if (current) ui.model.value = current.file;
+  ui.model.value = current?.file ?? '';
   drawRows();
   describe();
 }
@@ -670,13 +671,48 @@ function addSlot() {
   return slot;
 }
 function removeSlot(slot) {
-  if (slots.length < 2) return;
+  if (slots.length < 2) { emptySlot(); return; }
   if (slot === selected) { dropAll(); select(slots.findLast((s) => s !== slot)); }
   slot.current?.pivot.removeFromParent();
   slot.holder.removeFromParent();
   slots.splice(slots.indexOf(slot), 1);
   drawRows();
   describe();
+}
+/** The board is empty when its only slot has no model: `current` is null then. */
+function emptySlot() {
+  dropAll();
+  current?.pivot.removeFromParent();
+  current = active.current = null;
+  active.place = 0;
+  explodeNow = 0;
+  setExplode(0);
+  body.shape = null;
+  goHome();
+  holder.position.copy(targetPos);
+  holder.quaternion.copy(targetQuat);
+  holder.scale.setScalar(1);
+  ui.model.value = '';
+  drawRows();
+  describe();
+}
+/** A new project: takes every model off the board. Undo brings them back. Drawings stay, so that they can be built. */
+function clearBoard() {
+  if (!current) return false;
+  turn++;
+  takeAllOff();
+  return true;
+}
+function takeAllOff() {
+  if (!current) return;
+  while (slots.length > 1) { noteOff(slots.at(-1)); removeSlot(slots.at(-1)); }
+  noteOff(active);
+  emptySlot();
+}
+/** Remembers a model that goes off the board, for Undo. */
+function noteOff(slot) {
+  const taken = slot === active ? { current, targetScale } : slot;
+  undoStack.push({ turn, model: null, on: { model: taken.current, scale: taken.targetScale, pos: slot.targetPos.clone(), quat: slot.targetQuat.clone() } });
 }
 const floor = { x: 0, y: 0, z: 0, halfW: BOARD_W / 2, halfD: BOARD_D / 2, cos: 1, sin: 0, homeX: 0, homeZ: 0, homeYaw: 0 };   // the top of the board, for the physics
 
@@ -756,7 +792,7 @@ function describe() {
     return;
   }
   if (pencil.on) { say('3D pencil', ['3D pencil', pencil.tool === RUBBER ? 'Pinch a line to erase it' : 'Pinch in the air to draw']); return; }
-  if (!current) return;
+  if (!current) { say('Empty board', ['Empty board', 'Draw something, or ask Claude']); return; }
   const n = current.parts.length;
   const detail = `${n === 1 ? tr('One part, nothing to explode') : `${n} ${tr('parts')}`}  ·  ${slots.length > 1 ? `${slots.length} ${tr('on the board')}` : `${models.indexOf(current) + 1} ${tr('of')} ${models.length}`}`;
   say(`${current.name}  ·  ${detail}`, [current.name, detail]);
@@ -798,6 +834,7 @@ const TRUE_MIN = 0.03, TRUE_MAX = 6;
 const canTrueSize = () => current?.real >= TRUE_MIN && current.real <= TRUE_MAX;
 const atTrueSize = () => canTrueSize() && Math.abs(targetScale / current.real - 1) < 0.005;
 function setTrueSize(on) {
+  if (!current) { describe(); return; }
   if (!on) { targetScale = 1; return; }
   if (!current?.real) { say('True size unknown', ['True size unknown', 'Tell Claude how big it is']); return; }
   if (!canTrueSize()) {
@@ -827,7 +864,7 @@ function setMotion(on) { motion = on; }
 /** Saves the selected model for a 3D printer: on the PC when connected to it, otherwise as a download. */
 async function exportStl() {
   const model = current;
-  if (!model) throw new Error('No model is loaded.');
+  if (!model) throw new Error(tr('The board is empty.'));
   if (model.build?.secret || model.file.startsWith('locked/')) throw new Error(spanish ? 'Los modelos bloqueados no se exportan.' : 'Locked models are not exported.');
   // The shapes are in desk centimetres. Without a true size they keep the size they have now.
   const parts = flatten().filter((p) => p.visible), file = stl(parts, 10 * (model.real ?? targetScale));
@@ -926,6 +963,7 @@ function showRows() {
   slider.visible = sliderName.mesh.visible = main && !ruler.on && !pencil.on;
   for (const b of pencilButtons) b.mesh.visible = main && pencil.on;
   strip.mesh.visible = deleteButton.mesh.visible = newButton.mesh.visible = main && ruler.on;
+  freshButton.mesh.visible = main && !ruler.on;
   addButtonMode.mesh.visible = removeButtonMode.mesh.visible = list;
   readout.mesh.visible = !list;
 }
@@ -939,6 +977,9 @@ function openView(name) {
   drawRows();
   describe();
 }
+const freshButton = addButton('New one', INNER - 0.1505, ROW_Y[0], 0.065, BTN_H, () => {
+  if (clearBoard() && !pencil.on) say('Empty board', ['Empty board', 'Undo brings the models back']);
+});
 const viewButton = addButton('Models', INNER - 0.055, ROW_Y[0], 0.11, BTN_H, () => openView(view === 'main' ? 'models' : 'main'));
 const addButtonMode = addButton('Add', -INNER + 0.055, ROW_Y[0], 0.11, BTN_H, () => {
   if (slots.length < MAX_SLOTS) { listMode = listMode === 'add' ? '' : 'add'; return; }
@@ -946,9 +987,8 @@ const addButtonMode = addButton('Add', -INNER + 0.055, ROW_Y[0], 0.11, BTN_H, ()
   say('The board is full', ['The board is full', 'Take one off first']);
 }, () => listMode === 'add');
 const removeButtonMode = addButton('Remove', -INNER + 0.173, ROW_Y[0], 0.11, BTN_H, () => {
-  if (slots.length > 1) { listMode = listMode === 'remove' ? '' : 'remove'; return; }
+  if (current) { listMode = listMode === 'remove' ? '' : 'remove'; return; }
   openView('main');
-  say('Only one model left', ['Only one model left', 'Add another one first']);
 }, () => listMode === 'remove');
 
 const THIRD = 0.1375, thirdX = (i) => (i - 1) * 0.14525;
@@ -1087,15 +1127,15 @@ function pickRow(i) {
   const index = page * perPage() + i;
   const model = models[index], place = model && slotOf(model);
   if (listMode === 'remove') {      // the list stays open, to see what is left
-    if (place && slots.length > 1) removeSlot(place);
-    if (slots.length < 2) openView('main');
+    if (place) { turn++; noteOff(place); removeSlot(place); }
+    if (!current) openView('main');
     else drawRows();
     return;
   }
   const add = listMode === 'add';
   openView('main');
   if (!model || model === current) return;
-  if (add && !place) addSlot();
+  if (add && !place && current) addSlot();
   show(index);
 }
 function drawRows() {
@@ -1436,7 +1476,7 @@ const MAX_BITS = 8000, MAX_STROKES = 400, MAX_ACTS = 2000;
 const AIR_R = 0.0025, AIR_STEP = 0.004, AIR_SNAP = 0.012, AIR_CLOSE = 0.02, AIR_RUB = 0.02;      // thickness, length of a bit, reach for joining lines, for closing one, and of the eraser (m)
 const SKETCH = 'hologram-desk-sketch';
 const sketch = {
-  bits: 0, strokes: 0, acts: 0, group: 0, from: MAX_BITS, to: 0, timer: 0,
+  fresh: false, bits: 0, strokes: 0, acts: 0, group: 0, from: MAX_BITS, to: 0, timer: 0,
   start: new Int32Array(MAX_STROKES + 1), ink: new Uint8Array(MAX_STROKES), shown: new Uint8Array(MAX_STROKES),
   act: new Int32Array(MAX_ACTS), actGroup: new Int32Array(MAX_ACTS),      // stroke + 1 drawn, or minus that erased
 };
@@ -1623,6 +1663,7 @@ function endStroke() {
   pencil.hand = null;
   if (h.drag === pencil) h.drag = null;
   if (pencil.tool === RUBBER || !sketch.strokes) { saveSoon(); return; }
+  sketch.fresh = true;
   const s = sketch.strokes - 1, start = sketch.start[s];
   if (pencil.tail >= start && pencil.tail < sketch.bits) {
     sketch.bits = pencil.tail;
@@ -1900,6 +1941,7 @@ function prepare(object, file, name, keepPlace = false) {
 
 /** The parts at rest, this far apart. Parts that move are put where they are now by moveParts, in every frame. */
 function poseParts(amount) {
+  if (!current) return;
   const parts = current.parts;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
@@ -1966,7 +2008,7 @@ function dispose(model) {
 async function loadAll() {
   if (loading) return;
   loading = true;
-  const old = models, keep = current?.file, fresh = [], failed = [];
+  const old = models, fresh = [], failed = [];
   const stamp = Date.now();   // skips browser caches so new files always appear
   say('Loading models…');
   try {
@@ -1980,10 +2022,6 @@ async function loadAll() {
       const file = typeof entry === 'string' ? entry : entry.file ?? 'a locked model';
       try {
         fresh.push(entry.locked ? await loadLocked(entry.locked, stamp) : await loadModel(entry, stamp));
-        if (!old.length) {          // first visit: show the first model straight away
-          models = fresh;
-          if (fresh.length === 1) show(0);
-        }
       } catch (err) {
         console.error('Model failed:', file, err);
         failed.push(`${file}: ${err.message}`);
@@ -1991,15 +2029,15 @@ async function loadAll() {
     }
     fresh.push(...await loadBuilds(fresh));
     if (!fresh.length) throw new Error(failed[0] ?? 'manifest.json lists no models');
-    const wanted = old.length ? keep : current.file;
+    const wanted = current?.file;
     // Your own models first, by name.
     const mine = (m) => !!m.build || m.file.startsWith('locked/');
     fresh.sort((x, y) => mine(y) - mine(x) || (mine(x) ? x.name.localeCompare(y.name) : 0));
     models = fresh;
     undoStack = [];
     listModels();
-    ui.model.value = wanted;
-    if (old.length) {
+    ui.model.value = wanted ?? '';
+    if (wanted) {
       for (const slot of [...slots]) {
         const file = (slot === active ? current : slot.current)?.file, model = models.find((m) => m.file === file);
         if (slot === selected) continue;
@@ -2008,9 +2046,10 @@ async function loadAll() {
       show(Math.max(0, models.findIndex((m) => m.file === wanted)));
       old.forEach(dispose);
     } else {
-      page = Math.floor(models.indexOf(current) / perPage());
+      page = 0;
       drawRows();
       describe();
+      old.forEach(dispose);
     }
     if (failed.length) say(`${tr('Could not load')} ${failed.join('; ')}`);
     if (old.length && talk.keeps) matchBuilds();        // Reload also looks for models made on another device
@@ -2027,6 +2066,7 @@ async function loadAll() {
 let undoStack = [], turn = 0, talkedAbout = null;      // everything from one request is undone together
 
 function snapshot() {
+  if (!current) return;
   if (undoStack.at(-1)?.turn === turn && undoStack.at(-1).model === current) return;
   undoStack.push({
     turn, model: current, real: current.real, posed: null,   // the placement, kept only when Claude changes it
@@ -2038,7 +2078,7 @@ function snapshot() {
 }
 
 /* ----------------------------------------------------- models built by Claude */
-const listModels = () => ui.model.replaceChildren(...models.map((m) => new Option(m.name, m.file)));
+const listModels = () => ui.model.replaceChildren(new Option(tr('Nothing chosen'), ''), ...models.map((m) => new Option(m.name, m.file)));
 const lookOf = (material) => {
   const m = [material].flat()[0];
   return {
@@ -2175,18 +2215,17 @@ function dropBuild(file) {
   const old = models.find((m) => m.file === file), slot = old && slotOf(old);
   if (!old || models.length < 2) return;
   dropUndo(old);
-  if (slot && slots.length > 1) removeSlot(slot);
+  if (slot) removeSlot(slot);
   const shown = current;
   models.splice(models.indexOf(old), 1);
   listModels();
-  if (shown === old) show(0);
-  else relist(shown);
+  relist(shown);
 }
-const dropUndo = (model) => { undoStack = undoStack.filter((s) => s.model !== model && s.swap?.add !== model && s.swap?.remove !== model); };
+const dropUndo = (model) => { undoStack = undoStack.filter((s) => s.model !== model && s.on?.model !== model && s.off !== model && s.swap?.add !== model && s.swap?.remove !== model); };
 /** The list changed, but the same model stays on the desk. */
 function relist(shown) {
-  ui.model.value = shown.file;
-  page = Math.floor(models.indexOf(shown) / perPage());
+  ui.model.value = shown?.file ?? '';
+  page = Math.floor(Math.max(0, models.indexOf(shown)) / perPage());
   drawRows();
   describe();
 }
@@ -2217,8 +2256,9 @@ function swapModels(remove, add, showing) {
   listModels();
   const slot = remove && slotOf(remove);
   if (slot && add && !slotOf(add)) { select(slot); show(models.indexOf(add)); }
-  else if (slot && slots.length > 1) removeSlot(slot);
-  if (current !== showing || !current) show(Math.max(0, models.indexOf(showing)));
+  else if (slot && showing && !slotOf(showing) && models.includes(showing)) select(slot);      // showing takes its place
+  else if (slot) removeSlot(slot);
+  if (showing && current !== showing && models.includes(showing)) show(models.indexOf(showing));
   if (remove?.build && remove.file !== add?.file) forgetBuild(remove);
   // A deletion was undone.
   if (add?.build?.kept) { add.build.kept.then((record) => { if (record && models.includes(add)) keepRecord({ ...record, time: Date.now() }); }); add.build.kept = null; }
@@ -2234,7 +2274,8 @@ function inUnits(part, k) {
 async function buildModel({ name, code, change = false, add = false, true_size: exact = false }, signal) {
   if (typeof code !== 'string' || !code.trim()) throw new Error('code must be the modelling code.');
   if (change && current !== talkedAbout) throw new Error('The user switched models. The desk now has:\n' + describeDesk());
-  if (change) add = false;
+  if (change && !current) throw new Error('The board is empty, so there is nothing to change. Build a new model with change false.');
+  if (change || !current) add = false;
   if (add && slots.length >= MAX_SLOTS) throw new Error('The board is full. Ask which model to take off, or replace one.');
   const base = change ? current : null, before = change ? flatten() : [], unit = base?.real ?? 1;      // code uses true centimetres
   stage = 'Building…';
@@ -2254,7 +2295,7 @@ async function buildModel({ name, code, change = false, add = false, true_size: 
   }, kept.map((k) => (k ? base.parts[k.index3d].mesh.material : null)));
   if (!change) model.real = 0.01 / model.pivot.scale.x;
   undoStack.push({ turn, model, swap: { remove: model, add: replaced, showing: shown } });
-  if (add) addSlot();
+  if (add && current) addSlot();
   swapModels(replaced, model, model);
   keepBuild();
   if (exact && canTrueSize()) targetScale = model.real;
@@ -2262,6 +2303,7 @@ async function buildModel({ name, code, change = false, add = false, true_size: 
   holder.scale.setScalar(targetScale * (change ? 0.85 : 0.05));
   if (body.mode !== 'held' && body.mode !== 'float') body.rest(true);      // it grows into place
   reveal.value = 1;
+  sketch.fresh = false;
   return `Built.${exact && !canTrueSize() ? ' Its true size cannot be shown here, so it was scaled to fit.' : ''} The desk now has:\n` + describeDesk();
 }
 function deleteModel({ name }) {
@@ -2269,7 +2311,7 @@ function deleteModel({ name }) {
   if (!model) throw new Error('No such model. Available: ' + models.map((m) => m.name).join(', '));
   if (!model.build) throw new Error('Only models built here can be deleted.');
   const shown = current, onBoard = slots.findLast((s) => s !== active)?.current;
-  const next = model === current ? onBoard ?? models.find((m) => m !== model) : current;
+  const next = model === current ? onBoard ?? null : current;
   undoStack.push({ turn, model: null, swap: { remove: null, add: model, showing: shown } });
   swapModels(model, null, next);
   return 'Deleted. The desk now has:\n' + describeDesk();
@@ -2313,6 +2355,7 @@ function thin(points, slack) {
 function lookAtSketch({ around_model: around = false } = {}) {
   endStroke();
   if (!strokesShown() && !rulers.length) throw new Error('Nothing is drawn in the air.');
+  if (around && !current) throw new Error('The board is empty: leave around_model out.');
   if (around && current !== talkedAbout) throw new Error('The user switched models. The desk now has:\n' + describeDesk());
   // In centimetres: around itself and standing at height 0, or as the code of build sees the selected model.
   const to = new THREE.Matrix4();
@@ -2389,10 +2432,13 @@ The picture shows it from the front, from the user's right, from above, and at a
   ctx.fillRect(0, half - 1, half * 2, 2);
   return { text, image: canvas.toDataURL('image/png').split(',')[1] };
 }
+/** What is drawn. `fresh`: there are lines from after the last build. */
+const describeDrawings = () => `Whiteboard: ${hasDrawing() ? 'has a drawing' : 'empty'}
+Drawn in the air: ${strokesShown()} strokes, ${rulers.length} rulers${sketch.fresh && strokesShown() ? '. The strokes are new: drawn since the last build' : ''}`;
 const _box = new THREE.Box3(), _size = new THREE.Vector3(), _toDesk = new THREE.Matrix4();
 function describeDesk() {
   talkedAbout = current;
-  if (!current) return `No model is loaded.\nDrawn in the air: ${strokesShown()} strokes, ${rulers.length} rulers`;
+  if (!current) return `The board is empty: a new project.\n${describeDrawings()}\nModels available: ${JSON.stringify(models.map((m) => m.name))}`;
   desk.updateWorldMatrix(true, false);
   const { x: w, y: h, z: d } = modelSize();
   // It may still be growing: describe it at the size it will have.
@@ -2417,8 +2463,7 @@ function describeDesk() {
 Also on the board, as name at [right, up, toward] in cm: ${others.join('; ') || 'nothing'}
 True size: ${real ? `${tidy(w * real * 100)} x ${tidy(h * real * 100)} x ${tidy(d * real * 100)} cm (width, height, depth). One cm seen on the desk is now ${tidy(real / targetScale)} true cm` : 'unknown; code for a change uses the cm of the normal desk size'}
 Moving parts: ${moving.length ? moving.join(', ') + (motion ? '' : ' (stopped by the user)') : 'none'}
-Whiteboard: ${hasDrawing() ? 'has a drawing' : 'empty'}
-Drawn in the air: ${strokesShown()} strokes, ${rulers.length} rulers
+${describeDrawings()}
 Models available: ${JSON.stringify(models.map((m) => m.name))}
 Model size: ${+targetScale.toFixed(2)}, exploded: ${+explodeTarget.toFixed(2)}, gravity: ${gravity ? 'on' : 'off'}
 Parts as [id, name, colour, [right, up, toward] centre in cm, [width, height, depth] in cm, size, visible]:
@@ -2447,6 +2492,7 @@ function paint(model, mesh, hex) {
 }
 function editParts({ edits }) {
   if (current !== talkedAbout) throw new Error('The user switched models. The desk now has:\n' + describeDesk());
+  if (!current) throw new Error('The board is empty.');
   if (!Array.isArray(edits) || !edits.length) throw new Error('edits must be a list with at least one edit.');
   // Check everything first, so a mistake never leaves half an edit behind.
   const jobs = edits.map((e) => {
@@ -2498,13 +2544,14 @@ function editParts({ edits }) {
   keepBuild();
   return 'Done.';
 }
-function editModel({ model, add, remove, size, true_size: exact, real_size: measured, motion: moving, move, explode, recenter, gravity: falls, ruler: measuring, pencil: sketching }) {
+function editModel({ model, add, remove, size, true_size: exact, real_size: measured, motion: moving, move, explode, recenter, gravity: falls, ruler: measuring, pencil: sketching, clear }) {
+  if (clear === true) takeAllOff();
   const index = model === undefined ? -1 : models.findIndex((m) => m.name.toLowerCase() === String(model).toLowerCase());
   if (model !== undefined && index < 0) throw new Error('No such model. Available: ' + models.map((m) => m.name).join(', '));
   const off = remove === undefined ? null : slots.find((s) => (s === active ? current : s.current)?.name.toLowerCase() === String(remove).toLowerCase());
   if (off === undefined) throw new Error('That model is not on the board.');
-  if (off && slots.length < 2) throw new Error('One model always stays on the board. Show another one instead.');
-  const extra = add === true && index >= 0 && !slotOf(models[index]);
+  const extra = (add === true || !current) && index >= 0 && !slotOf(models[index]);
+  if (!current && index < 0 && [size, exact, measured, explode, recenter].some((v) => v !== undefined)) throw new Error('The board is empty. Show or build a model first.');
   if (add === true && index < 0) throw new Error('add needs the name of a model.');
   if (extra && slots.length - (off ? 1 : 0) >= MAX_SLOTS) throw new Error('The board is full.');
   const length = measured ? number(measured.cm, 0.1, 100000, 'cm') : null;
@@ -2512,17 +2559,16 @@ function editModel({ model, add, remove, size, true_size: exact, real_size: meas
   const amount = explode === undefined ? null : number(explode, 0, 1, 'explode');
   const by = move ? worldMove(move) : null;
   if (off) {
-    const taken = off === active ? { current, targetScale } : off;
-    undoStack.push({ turn, model: null, on: { model: taken.current, scale: taken.targetScale, pos: off.targetPos.clone(), quat: off.targetQuat.clone() } });
+    noteOff(off);
     removeSlot(off);
   }
   if (extra) {
     undoStack.push({ turn, model: null, off: models[index] });
-    addSlot();
+    if (current) addSlot();
     show(index);
   }
   snapshot();
-  undoStack.at(-1).posed ??= { scale: targetScale, explode: explodeTarget, pos: targetPos.clone(), quat: targetQuat.clone(), board: boardY, gravity, floating: body.mode === 'float' };
+  if (current) undoStack.at(-1).posed ??= { scale: targetScale, explode: explodeTarget, pos: targetPos.clone(), quat: targetQuat.clone(), board: boardY, gravity, floating: body.mode === 'float' };
   if (index >= 0 && models[index] !== current) { show(index); snapshot(); }
   if (recenter) goHome();
   if (length) {
@@ -2556,7 +2602,7 @@ function editModel({ model, add, remove, size, true_size: exact, real_size: meas
     board.localToWorld(targetPos);
   }
   if (amount !== null) setExplode(amount);
-  return index >= 0 || off || length ? `Done.${note} The desk now has:\n` + describeDesk() : 'Done.' + note;
+  return index >= 0 || off || length || clear ? `Done.${note} The desk now has:\n` + describeDesk() : 'Done.' + note;
 }
 function undoEdits({ all }) {
   undoStack = undoStack.filter((s) => s.swap || s.off || s.on || models.includes(s.model));
@@ -2566,7 +2612,7 @@ function undoEdits({ all }) {
     if (s.off) { const slot = slotOf(s.off); if (slot) removeSlot(slot); continue; }
     if (s.on) {
       if (slotOf(s.on.model) || !models.includes(s.on.model) || slots.length >= MAX_SLOTS) continue;
-      addSlot();
+      if (current) addSlot();
       show(models.indexOf(s.on.model));
       targetPos.copy(s.on.pos);
       targetQuat.copy(s.on.quat);
@@ -3678,6 +3724,7 @@ function leaveXR() {
     art.placed = false;
     placeWall(0, 1.5, 0, 0);
     dropAll();
+    clearBoard();      // every visit starts with a new project
     allHome();
     for (const h of hands) { h.pinching = h.trigger = false; h.cursor.visible = false; }
     camera.position.copy(saved.pos);
@@ -3694,7 +3741,7 @@ function leaveXR() {
 /* ------------------------------------------------------- desktop controls */
 ui.enter.addEventListener('click', enterXR);
 ui.explode.addEventListener('input', () => setExplode(ui.explode.valueAsNumber));
-ui.model.addEventListener('change', () => show(models.findIndex((m) => m.file === ui.model.value)));
+ui.model.addEventListener('change', () => { if (ui.model.value) show(models.findIndex((m) => m.file === ui.model.value)); else clearBoard(); });
 ui.holo.addEventListener('change', () => setHologram(ui.holo.checked));
 $('height').addEventListener('input', () => { setBoard(BOARD_Y + $('height').valueAsNumber / 100); saveBoard(); });
 $('reset').addEventListener('click', resetModel);
@@ -3708,7 +3755,7 @@ const talkButton = addButton('Talk', -0.152, bar.mesh.position.y, 0.128, 0.057, 
 function undoButton() {
   if (pencil.on) { undoStroke(); return; }
   if (talk.state !== 'idle') talk.stop();
-  shownCaption = undoEdits({}).split('.')[0] + '.';
+  shownCaption = tr(undoEdits({}).split('.')[0] + '.');
   captionPlane.redraw(shownCaption);
 }
 const bridge = !!document.querySelector('meta[name="claude-bridge"]');   // served by tools/claude-bridge.mjs
@@ -3800,6 +3847,8 @@ $('language').addEventListener('change', () => {
   spanish = talk.language.startsWith('es');
   translatePage();
   for (const b of buttons) b.redraw();
+  listModels();
+  ui.model.value = current?.file ?? '';
   strip.redraw();
   sliderName.redraw();
   detectXR();

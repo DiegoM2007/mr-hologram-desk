@@ -56,8 +56,9 @@ The page and the panel are in Spanish while the speech language is Spanish, and 
 | Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Pinch within 13 cm of it to paint, like holding a marker, and open your fingers to stop. A ring shows where the line will go. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
 | Poke **3D pencil** | Pinch in the air to draw lines in 3D. An end near the end of another line or ruler joins it, and a line that ends where it began is closed. The panel shows four colours, **Eraser**, which removes the lines you pass through, and **Clear**, and its **Undo** takes back lines. Models can't be grabbed meanwhile. The sketch is saved in this browser, and hidden while the pencil is off |
 | Slide along **Explode** | Takes the selected model apart, or puts it back together |
+| Poke **New one** | Empties the board for a new project. The models stay in the list, and **Undo** puts them back. Every visit starts with an empty board too. Drawings and rulers aren't touched |
 | Poke **Models** | Opens the list. Poke a model to show it instead of the selected one. The lit ones are on the board |
-| **Models**, then **Add** or **Remove** | Then poke a model, to put it beside the others, up to six, or to take it off the board but not out of the list. The last model you took in your hand is the selected one: the panel and Claude work on it |
+| **Models**, then **Add** or **Remove** | Then poke a model, to put it beside the others, up to six, or to take it off the board but not out of the list. You can take off the last one too. The last model you took in your hand is the selected one: the panel and Claude work on it |
 | **Settings**, then **True size** | Shows the selected model as big as the real thing. Poke it again for the normal size |
 | **Settings**, then **Motion** | Stops or starts the moving parts of models that have them |
 | **Settings**, then **Reset model** | Puts the selected model back in its place |
