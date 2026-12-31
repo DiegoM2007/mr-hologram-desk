@@ -7,7 +7,7 @@ No build step. Three.js loads from a CDN.
 
 1. Drop `my-model.js`, `.glb` or `.gltf` into `models/`.
 2. Push to `main`. The GitHub Action rebuilds the manifest and redeploys.
-3. Poke **Models**, then **Reload Models** on the panel once the deploy finishes (about a minute).
+3. Poke **Settings**, then **Reload Models** on the panel once the deploy finishes (about a minute).
 
 A `.js` model exports one function:
 
@@ -51,20 +51,22 @@ The page and the panel are in Spanish while the speech language is Spanish, and 
 | Pinch a white bar at the front of the board | Raise or lower the board, with the model on it |
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
 | Close both fists around the model | Move them apart to explode, together to assemble. A sign shows how far. Open your hands to leave it there. Not while **Ruler** is on |
-| Poke **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
+| **Settings**, then **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
 | Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 10. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. They also show the length on the real thing when the model isn't at its true size |
 | Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Pinch within 10 cm of it to paint, like holding a marker, and open your fingers to stop. A ring shows where the line will go. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
-| Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
-| Poke **Add** | Choose a model to put beside the others, up to six. The last one you took in your hand is the selected one: the panel and Claude work on it. **Remove** takes it off the board, but not out of the list |
-| Poke **True size** | Shows the selected model as big as the real thing. Poke it again for the normal size |
-| Poke **Motion** | Stops or starts the moving parts of models that have them |
-| **Models**, then **Export STL** | Saves the selected model for a 3D printer, assembled, in millimetres. It goes to your PC when you are connected to it, otherwise it is a download |
+| Slide along **Explode** | Takes the selected model apart, or puts it back together |
+| Poke **Models** | Opens the list. Poke a model to show it instead of the selected one. The lit ones are on the board |
+| **Models**, then **Add** or **Remove** | Then poke a model, to put it beside the others, up to six, or to take it off the board but not out of the list. The last model you took in your hand is the selected one: the panel and Claude work on it |
+| **Settings**, then **True size** | Shows the selected model as big as the real thing. Poke it again for the normal size |
+| **Settings**, then **Motion** | Stops or starts the moving parts of models that have them |
+| **Settings**, then **Reset model** | Puts the selected model back in its place |
+| **Settings**, then **Export STL** | Saves the selected model for a 3D printer, assembled, in millimetres. It goes to your PC when you are connected to it, otherwise it is a download |
 | Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
 Poke **Unlock** to arrange things: pinch the panel to move it, or the board to move the whole desk. Pinch the board with both hands, far apart, to turn it as well. The whiteboard moves and turns the same way, on its own. Then poke **Lock**.
 That fixes both to their places in your room, so they are there again next time. If the headset doesn't recognise a place within ten seconds, or it is more than three metres away, that board starts next to you.
-The place of the panel is remembered too. A model that falls off the board comes back. **Reset layout** forgets the fixed places and brings everything back in front of you. So does holding the Meta button when no place is fixed. Touch controllers also work: the trigger is the pinch.
+The place of the panel is remembered too. A model that falls off the board comes back. **Reset layout**, which is there while things are unlocked, forgets the fixed places and brings everything back in front of you. So does holding the Meta button when no place is fixed. Touch controllers also work: the trigger is the pinch.
 
 ## Talk to Claude
 

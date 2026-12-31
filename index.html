@@ -182,16 +182,15 @@ const ui = { model: $('model'), explode: $('explode'), holo: $('holo'), status: 
 /* ---------------------------------------------------------------- language */
 // The page is written in English. With Spanish chosen as the speech language, these are shown instead.
 const ES = {
-  'Models': 'Modelos', 'Next': 'Otro', 'Done': 'Listo', 'Assemble': 'Montar', 'Explode': 'Explotar', 'Gravity': 'Gravedad', 'Ruler': 'Regla', 'Whiteboard': 'Pizarra',
-  'Hologram': 'Holograma', 'True size': 'Tamaño real', 'Motion': 'Movimiento', 'Add': 'Añadir', 'Remove': 'Quitar', 'Reset': 'Reiniciar', 'Reset layout': 'Recolocar', 'Unlock': 'Soltar', 'Lock': 'Fijar',
+  'Models': 'Modelos', 'Done': 'Listo', 'Explode': 'Explotar', 'Gravity': 'Gravedad', 'Ruler': 'Regla', 'Whiteboard': 'Pizarra',
+  'Hologram': 'Holograma', 'True size': 'Tamaño real', 'Motion': 'Movimiento', 'Add': 'Añadir', 'Remove': 'Quitar', 'Reset model': 'Recolocar modelo', 'Settings': 'Ajustes', 'Reset layout': 'Recolocar todo', 'Unlock': 'Soltar', 'Lock': 'Fijar',
   'Undo': 'Deshacer', 'Exit AR': 'Salir de AR', 'Delete': 'Borrar', 'New': 'Nueva', 'Thick': 'Grueso', 'Eraser': 'Goma', 'Clear': 'Borrar todo',
-  'Reload Models': 'Recargar', 'Export STL': 'Exportar STL', 'More': 'Más', 'No rulers yet': 'Aún no hay reglas',
+  'Reload Models': 'Recargar modelos', 'Export STL': 'Exportar STL', 'More': 'Más', 'No rulers yet': 'Aún no hay reglas',
   'Talk': 'Hablar', 'Wait…': 'Espera…', 'Send': 'Enviar', 'Stop': 'Parar', 'Send now': 'Enviar ya',
   'Layout unlocked': 'Todo suelto', 'Pinch to move it. Two hands turn a board': 'Pellizca para mover. Con dos manos, gira',
   'Rulers': 'Reglas', 'Pinch an end or the middle': 'Pellizca un extremo o el centro', 'Poke New to add one': 'Toca Nueva para añadir una',
   'Delete a ruler first': 'Borra antes una regla', 'Delete one first': 'Borra antes una',
   'One part, nothing to explode': 'Una sola pieza', 'parts': 'piezas', 'of': 'de', 'on the board': 'en la mesa',
-  'Choose what to add': 'Elige qué añadir', 'It goes beside the others': 'Se pondrá al lado de los demás',
   'The board is full': 'La mesa está llena', 'Take one off first': 'Quita antes uno',
   'Only one model left': 'Solo queda un modelo', 'Add another one first': 'Añade antes otro',
   'True size unknown': 'Tamaño real desconocido', 'Tell Claude how big it is': 'Dile a Claude cuánto mide',
@@ -398,16 +397,16 @@ beam.visible = false;
 board.add(beam);
 
 /* ----------------------------------------------------------- pokeable panel */
-// One glass window with five rows, and a bar for Claude below it. All sizes are in metres.
-const PANEL_W = 0.46, PANEL_H = 0.385;
-const WINDOW_H = 0.302, BAR_H = 0.075;
+// One glass window with four rows, and a bar for Claude below it. All sizes are in metres.
+const PANEL_W = 0.46, PANEL_H = 0.329;
+const WINDOW_H = 0.246, BAR_H = 0.075;
 const INNER = 0.214;                                  // half the usable width
-const ROW_Y = [0.1535, 0.0975, 0.0415, -0.0145, -0.0705], BTN_H = 0.046;
-const TRACK_HALF = 0.092, TRACK_Y = ROW_Y[1];
+const ROW_Y = [0.1255, 0.0695, 0.0135, -0.0425], BTN_H = 0.046;
+const TRACK_X = 0.052, TRACK_HALF = 0.145, TRACK_Y = ROW_Y[1];
 const ROWS = 6;                                       // models per page in the list
 const PRESS_Z = 0.006, REARM_Z = 0.02;
 const panel = new THREE.Group();
-panel.position.set(0, -0.317, 0.352);
+panel.position.set(0, -0.297, 0.332);
 panel.rotation.x = -Math.PI / 4;
 desk.add(panel);
 // Where the panel belongs, relative to the desk. Dragging it while unlocked changes this.
@@ -518,7 +517,7 @@ meter.mesh.visible = false;
 const basic = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
 
 const slider = new THREE.Group();
-slider.position.set(0, TRACK_Y, 0.002);
+slider.position.set(TRACK_X, TRACK_Y, 0.002);
 panel.add(slider);
 const track = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, TRACK_HALF * 2, 6, 16), basic(0x6b6c74));
 track.rotation.z = Math.PI / 2;
@@ -531,6 +530,12 @@ const knob = new THREE.Mesh(new THREE.SphereGeometry(0.014, 28, 18), basic(0xfff
 knob.position.z = 0.003;
 knob.scale.z = 0.4;
 slider.add(track, fill, fillEnd, knob);
+const sliderName = addPlane(0.09, BTN_H, -INNER + 0.049, TRACK_Y, 2, (ctx, w, h) => {
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  fitText(ctx, tr('Explode'), w, 44, 600);
+  ctx.fillText(tr('Explode'), 0, h / 2 + 2);
+});
+sliderName.redraw();
 
 // The bar to pinch, shown while the panel is unlocked.
 const grabBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.004, 0.12, 6, 16), basic(0xffffff));
@@ -575,8 +580,8 @@ function addButton(label, x, y, w, h, action, isOn = null, kind = '', root = pan
   buttons.push(button);
   return button;
 }
-const onSlider = (p) => !listOpen && !unlocked && Math.abs(p.y - TRACK_Y) < BTN_H / 2
-  && (ruler.on ? Math.abs(p.x - STRIP_X) < STRIP_W / 2 : Math.abs(p.x) < TRACK_HALF + 0.015);
+const onSlider = (p) => view === 'main' && !unlocked && Math.abs(p.y - TRACK_Y) < BTN_H / 2
+  && (ruler.on ? Math.abs(p.x - STRIP_X) < STRIP_W / 2 : Math.abs(p.x - TRACK_X) < TRACK_HALF + 0.017);
 const hits = (b, p, root = panel) => b.root === root && b.mesh.visible && (!unlocked || b === lockButton || b === resetButton || b === exitButton) && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
 
 /* ------------------------------------------------------------ model state */
@@ -774,20 +779,6 @@ function put(model) {
     if (body.mode !== 'float') body.rest(true);
   }
 }
-/** The next model that isn't on the board yet. */
-function nextModel() {
-  for (let i = 1; i < models.length; i++) {
-    const at = (models.indexOf(current) + i) % models.length;
-    if (!slotOf(models[at])) { show(at); return; }
-  }
-}
-let adding = false;
-function startAdding() {
-  if (slots.length >= MAX_SLOTS) { say('The board is full', ['The board is full', 'Take one off first']); return; }
-  openList(true);
-  adding = true;
-  say('Choose what to add', ['Choose what to add', 'It goes beside the others']);
-}
 function setHologram(on) {
   hologram = ui.holo.checked = on;
   eachSlot(applyHologram);
@@ -895,55 +886,73 @@ function newRuler() {
 }
 /** What a finger does on the second row: explode the model, or choose a ruler. */
 function slideTo(x) {
-  if (!ruler.on) setExplode((x / TRACK_HALF + 1) / 2);
+  if (!ruler.on) setExplode(((x - TRACK_X) / TRACK_HALF + 1) / 2);
   else if (rulers.length) selectRuler(rulers[THREE.MathUtils.clamp(Math.floor((x - STRIP_X + STRIP_W / 2 - STRIP_PAD) / stripCell()), 0, rulers.length - 1)]);
 }
 
-/* Row 1 is always there. Rows 2 to 5 show the controls, or the list of models. */
-let listOpen = false;
-// With the ruler on, the second row has the rulers instead of the explode slider.
+/* The panel has three views: the everyday controls, the list of models, and the settings. The Claude bar is always there. */
+let view = 'main';
+// What poking a model in the list does: '' shows it instead of the selected one, 'add' puts it beside, 'remove' takes it off the board.
+let listMode = '';
 function showRows() {
-  for (const b of mainButtons) b.mesh.visible = !listOpen;
-  slider.visible = mainButtons[0].mesh.visible = mainButtons[1].mesh.visible = !listOpen && !ruler.on;
-  strip.mesh.visible = deleteButton.mesh.visible = newButton.mesh.visible = !listOpen && ruler.on;
-  nextButton.mesh.visible = !newButton.mesh.visible;
+  const main = view === 'main', list = view === 'models';
+  for (const b of mainButtons) b.mesh.visible = main;
+  for (const b of settingButtons) b.mesh.visible = view === 'settings';
+  settingsButton.mesh.visible = main && !unlocked;
+  resetButton.mesh.visible = main && unlocked;
+  slider.visible = sliderName.mesh.visible = main && !ruler.on;
+  strip.mesh.visible = deleteButton.mesh.visible = newButton.mesh.visible = main && ruler.on;
+  addButtonMode.mesh.visible = removeButtonMode.mesh.visible = list;
+  readout.mesh.visible = !list;
 }
-function openList(open) {
-  listOpen = open;
-  adding = false;
-  listButton.label = open ? 'Done' : 'Models';
-  listButton.redraw();
+function openView(name) {
+  view = name;
+  listMode = '';
+  viewButton.label = name === 'main' ? 'Models' : 'Done';
+  viewButton.redraw();
+  if (name === 'models') page = Math.floor(Math.max(0, models.indexOf(current)) / perPage());
   showRows();
-  reloadButton.mesh.visible = stlButton.mesh.visible = open;
-  if (!open) describe();
-  if (open) page = Math.floor(Math.max(0, models.indexOf(current)) / perPage());
   drawRows();
+  describe();
 }
-const listButton = addButton('Models', 0.089, ROW_Y[0], 0.1, BTN_H, () => openList(!listOpen));
-const nextButton = addButton('Next', INNER - 0.0325, ROW_Y[0], 0.065, BTN_H, nextModel);
+const viewButton = addButton('Models', INNER - 0.055, ROW_Y[0], 0.11, BTN_H, () => openView(view === 'main' ? 'models' : 'main'));
+const addButtonMode = addButton('Add', -INNER + 0.055, ROW_Y[0], 0.11, BTN_H, () => {
+  if (slots.length < MAX_SLOTS) { listMode = listMode === 'add' ? '' : 'add'; return; }
+  openView('main');
+  say('The board is full', ['The board is full', 'Take one off first']);
+}, () => listMode === 'add');
+const removeButtonMode = addButton('Remove', -INNER + 0.173, ROW_Y[0], 0.11, BTN_H, () => {
+  if (slots.length > 1) { listMode = listMode === 'remove' ? '' : 'remove'; return; }
+  openView('main');
+  say('Only one model left', ['Only one model left', 'Add another one first']);
+}, () => listMode === 'remove');
 
+const THIRD = 0.1375, thirdX = (i) => (i - 1) * 0.14525;
 const mainButtons = [
-  addButton('Assemble', -INNER + 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(0)),
-  addButton('Explode', INNER - 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(1)),
+  addButton('Ruler', thirdX(0), ROW_Y[2], THIRD, BTN_H, () => setRuler(!ruler.on), () => ruler.on),
+  addButton('Whiteboard', thirdX(1), ROW_Y[2], THIRD, BTN_H, () => setWall(!wall.visible), () => wall.visible),
+  addButton('Undo', thirdX(2), ROW_Y[2], THIRD, BTN_H, () => undoButton()),
+];
+const lockButton = addButton('Unlock', thirdX(0), ROW_Y[3], THIRD, BTN_H, () => { setUnlocked(!unlocked); if (!unlocked) fixed.save = renderer.xr.isPresenting; }, () => unlocked);
+const exitButton = addButton('Exit AR', thirdX(2), ROW_Y[3], THIRD, BTN_H, () => renderer.xr.getSession()?.end());
+mainButtons.push(lockButton, exitButton);
+// These two share a place: the second one is there while the layout is unlocked.
+const settingsButton = addButton('Settings', thirdX(1), ROW_Y[3], THIRD, BTN_H, () => openView('settings'));
+const resetButton = addButton('Reset layout', thirdX(1), ROW_Y[3], THIRD, BTN_H, () => resetLayout());
+
+/** Cells of the list and the settings: two in each row. */
+const cell = (i) => [(i % 2 - 0.5) * 0.219, ROW_Y[1 + Math.floor(i / 2)], 0.209, BTN_H];
+const settingButtons = [
   // Without gravity the model stays in the air where you let go of it.
-  addButton('Gravity', -0.164, ROW_Y[2], 0.1, BTN_H, () => setGravity(!gravity), () => gravity),
-  addButton('Ruler', -0.0547, ROW_Y[2], 0.1, BTN_H, () => setRuler(!ruler.on), () => ruler.on),
-  addButton('Whiteboard', 0.0547, ROW_Y[2], 0.1, BTN_H, () => setWall(!wall.visible), () => wall.visible),
-  addButton('Hologram', 0.164, ROW_Y[2], 0.1, BTN_H, () => setHologram(!hologram), () => hologram),
-  addButton('True size', -0.164, ROW_Y[3], 0.1, BTN_H, () => setTrueSize(!atTrueSize()), () => atTrueSize()),
-  addButton('Motion', -0.0547, ROW_Y[3], 0.1, BTN_H, () => {
+  addButton('Gravity', ...cell(0), () => setGravity(!gravity), () => gravity),
+  addButton('Motion', ...cell(1), () => {
     if (!current?.moves) say('Nothing moves in this model', ['Nothing moves in this model', 'Ask Claude to make it move']);
     else setMotion(!motion);
   }, () => motion && !!current?.moves),
-  addButton('Add', 0.0547, ROW_Y[3], 0.1, BTN_H, () => startAdding()),
-  addButton('Remove', 0.164, ROW_Y[3], 0.1, BTN_H, () => {
-    if (slots.length < 2) say('Only one model left', ['Only one model left', 'Add another one first']);
-    else removeSlot(selected);
-  }),
-  addButton('Reset', -0.164, ROW_Y[4], 0.1, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
-  addButton('Unlock', -0.0547, ROW_Y[4], 0.1, BTN_H, () => { setUnlocked(!unlocked); if (!unlocked) fixed.save = renderer.xr.isPresenting; }, () => unlocked),
-  addButton('Undo', 0.0547, ROW_Y[4], 0.1, BTN_H, () => undoButton()),
-  addButton('Exit AR', 0.164, ROW_Y[4], 0.1, BTN_H, () => renderer.xr.getSession()?.end()),
+  addButton('True size', ...cell(2), () => setTrueSize(!atTrueSize()), () => atTrueSize()),
+  addButton('Reset model', ...cell(3), () => resetModel()),
+  addButton('Export STL', ...cell(4), () => exportButton()),
+  addButton('Reload Models', ...cell(5), () => loadAll()),
 ];
 
 /* The rulers as numbers on a track: slide a finger along it to choose one. */
@@ -964,11 +973,7 @@ const strip = addPlane(STRIP_W, BTN_H, STRIP_X, TRACK_Y, 2, (ctx, w, h) => {
   });
 });
 const deleteButton = addButton('Delete', INNER - 0.05, ROW_Y[1], 0.1, BTN_H, deleteRuler);
-const newButton = addButton('New', INNER - 0.0325, ROW_Y[0], 0.065, BTN_H, newRuler);
-strip.mesh.visible = deleteButton.mesh.visible = newButton.mesh.visible = false;
-
-const resetButton = mainButtons.find((b) => b.label === 'Reset'), lockButton = mainButtons.find((b) => b.label === 'Unlock'), exitButton = mainButtons.at(-1);
-
+const newButton = addButton('New', INNER - 0.1505, ROW_Y[0], 0.065, BTN_H, newRuler);
 /* Unlocked: pinch the panel to move it, or the board to move the whole desk. Other buttons rest. */
 const LAYOUT = 'hologram-desk-panel';
 function setUnlocked(on) {
@@ -976,9 +981,9 @@ function setUnlocked(on) {
   unlocked = on;
   dropAll();
   lockButton.label = on ? 'Lock' : 'Unlock';
-  resetButton.label = on ? 'Reset layout' : 'Reset';
   lockButton.redraw();
-  resetButton.redraw();
+  if (on) view = 'main';
+  showRows();
   grabBar.visible = on;
   grid.material.uniforms.color.value.setHex(on ? 0xffffff : 0x49d6ff);
   if (!on) saveLayout();
@@ -1006,7 +1011,7 @@ function clearPanel() {
   desk.updateMatrixWorld(true);
   board.worldToLocal(desk.localToWorld(_v.copy(panelPos)));
   if (Math.abs(_v.x) < BOARD_W / 2 + 0.08 && Math.abs(_v.z) < BOARD_D / 2 + 0.08) {
-    panelPos.y = Math.max(panelPos.y, boardY + 0.19);
+    panelPos.y = Math.max(panelPos.y, boardY + 0.17);
     saveLayout();
   }
 }
@@ -1038,10 +1043,7 @@ try {
 
 /* The model list. With more models than rows, the last row turns the page. */
 let page = 0;
-const slot = (i) => [(i % 2 - 0.5) * 0.219, ROW_Y[1 + Math.floor(i / 2)], 0.209, BTN_H];
-const rows = Array.from({ length: ROWS }, (_, i) => addButton('', ...slot(i), () => pickRow(i), null, 'name'));
-const reloadButton = addButton('Reload Models', ...slot(ROWS), () => loadAll());
-const stlButton = addButton('Export STL', ...slot(ROWS + 1), () => exportButton());
+const rows = Array.from({ length: ROWS }, (_, i) => addButton('', ...cell(i), () => pickRow(i), null, 'name'));
 const perPage = () => (models.length > ROWS ? ROWS - 1 : ROWS);
 function pickRow(i) {
   if (i === perPage()) {
@@ -1050,23 +1052,30 @@ function pickRow(i) {
     return;
   }
   const index = page * perPage() + i;
-  const model = models[index], add = adding;
-  openList(false);
+  const model = models[index], place = model && slotOf(model);
+  if (listMode === 'remove') {      // the list stays open, to see what is left
+    if (place && slots.length > 1) removeSlot(place);
+    if (slots.length < 2) openView('main');
+    else drawRows();
+    return;
+  }
+  const add = listMode === 'add';
+  openView('main');
   if (!model || model === current) return;
-  if (add && !slotOf(model)) addSlot();
+  if (add && !place) addSlot();
   show(index);
 }
 function drawRows() {
   const n = perPage();
   rows.forEach((row, i) => {
     const more = i === n, model = more ? null : models[page * n + i];
-    row.mesh.visible = listOpen && (more || !!model);
+    row.mesh.visible = view === 'models' && (more || !!model);
     row.on = !!model && !!slotOf(model);
     row.label = more ? `${tr('More')} (${page + 1}/${Math.ceil(models.length / n)})` : model?.name ?? '';
     row.redraw();
   });
 }
-openList(false);
+openView('main');
 
 /* A whiteboard to paint on with a pinch, like holding a marker. It stands apart from the desk, always upright, and Unlock moves it too.
    A drawing is a list of short round-ended lines in buffers made here, so painting creates nothing and uploads little.
@@ -3239,6 +3248,7 @@ $('language').addEventListener('change', () => {
   translatePage();
   for (const b of buttons) b.redraw();
   strip.redraw();
+  sliderName.redraw();
   detectXR();
   describe();
   showTalk({ state: talk.state, caption: talk.caption, connected: talk.connected, usage: lastUsage });
