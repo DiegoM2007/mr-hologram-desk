@@ -30,7 +30,7 @@ const PORT = Number(process.env.DESK_PORT) || 8443;
 const MODEL = process.env.DESK_MODEL || 'sonnet';
 const CLAUDE = process.env.DESK_CLAUDE || 'claude';      // a .mjs file here is a fake, for tests
 const REPLY_LIMIT = 300_000;                             // ms
-const MAX_BODY = 200_000;                                // bytes
+const MAX_BODY = 1_500_000;                                // bytes
 const MAX_BUILD = 80_000_000;                             // bytes
 const MAX_AUDIO = 700_000;                               // bytes, about 20 s
 const MAX_WRONG = 10;                                    // wrong codes, then the bridge must be restarted
@@ -42,6 +42,7 @@ You have no callable tools here. Instead, reply with one JSON object and nothing
 
 - "actions" run in order. Use an empty list when nothing should change.
 - Set "more" to true only when you need the results before you can finish, for example the parts of a model you just switched to. You then get a <results> block and reply again in the same format. "say" is only read aloud when "more" is false.
+- look_at_whiteboard gives you its picture together with the <results> block, so always set "more" to true with it.
 - If an action fails you get its error in a <results> block. Correct it.
 
 The tools, with the JSON schema of each input:
@@ -133,7 +134,7 @@ function endSession() {
   session = null;
   if (s) { s.dead = true; s.waiting?.reject(new Error('Stopped.')); s.waiting = null; s.child.kill(); }
 }
-function askClaude(text) {
+function askClaude(text, image) {
   session ??= startSession();
   const s = session;
   if (s.waiting) throw Object.assign(new Error('Claude is still working on the last request.'), { status: 409 });
@@ -143,7 +144,8 @@ function askClaude(text) {
       resolve: (v) => { clearTimeout(limit); resolve(v); },
       reject: (e) => { clearTimeout(limit); reject(e); },
     };
-    s.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+    const content = image ? [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } }, { type: 'text', text }] : text;
+    s.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
   });
 }
 function parseReply(text) {
@@ -156,8 +158,8 @@ function parseReply(text) {
     return { say: String(r.say ?? ''), actions, more: r.more === true };
   } catch { return null; }
 }
-async function reply(text) {
-  return parseReply(await askClaude(text))
+async function reply(text, image) {
+  return parseReply(await askClaude(text, image))
     ?? parseReply(await askClaude('That was not the JSON object I need. Reply again with only the JSON object.'))
     ?? (() => { throw new Error('Claude’s reply could not be read. Try saying it another way.'); })();
 }
@@ -166,7 +168,7 @@ async function reply(text) {
 const buildsNote = path.join(PRIVATE, 'builds.txt');
 const builds = (() => {
   const dir = process.env.DESK_BUILDS || (existsSync(buildsNote) ? readFileSync(buildsNote, 'utf8').trim() : '') || path.join(ROOT, '.private', 'builds');
-  try { mkdirSync(path.join(dir, 'deleted'), { recursive: true }); return dir; }
+  try { for (const sub of ['deleted', 'stl']) mkdirSync(path.join(dir, sub), { recursive: true }); return dir; }
   catch (err) { console.error('Built models can’t be kept in ' + dir + ': ' + err.message); return null; }
 })();
 // Files are named by the app's own random id, so a request can't point anywhere else. Their date is the build's own.
@@ -185,7 +187,20 @@ function listBuilds() {
   }
   return { kept, deleted };
 }
+/** A new file in the "stl" folder. The name keeps only letters, digits, spaces and dashes, and nothing is ever replaced. */
+async function saveStl(url, req) {
+  const bytes = await readBytes(req, MAX_BUILD);
+  if (bytes.length < 84 || bytes.length !== 84 + bytes.readUInt32LE(80) * 50) throw Object.assign(new Error('Bad request.'), { status: 400 });
+  const plain = (url.searchParams.get('name') ?? '').normalize('NFC').replace(/[^\p{L}\p{N} -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'modelo';
+  const safe = /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(plain) ? 'modelo ' + plain : plain;
+  for (let n = 1; ; n++) {
+    const name = safe + (n > 1 ? ` ${n}` : '') + '.stl';
+    try { writeFileSync(path.join(builds, 'stl', name), bytes, { flag: 'wx' }); return { ok: true, name }; }
+    catch (err) { if (err.code !== 'EEXIST' || n > 999) throw err; }
+  }
+}
 async function handleBuilds(action, url, req, res, send) {
+  if (action === 'stl') return send(200, await saveStl(url, req));
   const id = url.searchParams.get('id') ?? '', time = Number(url.searchParams.get('time'));
   if (action === 'list') return send(200, listBuilds());
   if (!BUILD_ID.test(id)) throw Object.assign(new Error('Bad request.'), { status: 400 });
@@ -318,12 +333,14 @@ async function handle(req, res) {
       if (whisper) startWhisper().catch(() => {});
       return send(200, { ok: true, usage, hears: !!whisper, keeps: !!builds });
     }
-    if (url.pathname !== '/claude/ask' || typeof body.text !== 'string') throw Object.assign(new Error('Bad request.'), { status: 400 });
+    // The only picture is the whiteboard: a PNG.
+    const picture = body.image === undefined || (typeof body.image === 'string' && /^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(body.image));
+    if (url.pathname !== '/claude/ask' || typeof body.text !== 'string' || !picture) throw Object.assign(new Error('Bad request.'), { status: 400 });
     if (body.fresh && !session?.waiting) endSession();
     let done = false;
     res.on('close', () => { if (!done) { endSession(); session = startSession(); } });   // the user pressed Stop
     try {
-      const answer = await reply(body.text);
+      const answer = await reply(body.text, body.image);
       done = true;
       send(200, { ...answer, usage });
     } catch (err) { done = true; throw err; }

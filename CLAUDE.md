@@ -10,9 +10,12 @@ Static WebXR app: the app is `index.html`, talking to Claude is `voice.js`, and
   user's own use, and serving only `index.html`, `voice.js`, `workshop.js`, `physics.js` and `models/`. Never print or commit its code or certificate.
   With whisper.cpp it also turns speech into text. Keep Whisper on 127.0.0.1, and never save or log recordings or what was heard.
   It keeps the user's built models in the folder named in `.private/bridge/builds.txt`. It may only touch files there that are named
-  by a build's id, and it moves deleted ones to `deleted/`. Never put those models in the repo.
+  by a build's id, and it moves deleted ones to `deleted/`. The one exception is `stl/` there: exported STL files, always new ones with a cleaned name. Never put those models in the repo.
 - When `voice.js`, `workshop.js` or `physics.js` changes, raise `?v=` in its import in `index.html`.
 - Code that Claude writes runs only in the sandboxed worker in `workshop.js`. Never run it in the page or on the PC.
+- Every text the user sees needs its Spanish version in `ES` in `index.html`, or in `SPANISH` in `voice.js`.
+- Several models can be on the board. Each has a slot; `enter(slot)` makes `current`, `holder`, `body` and the rest its own, and must go back to `selected`.
+- The whiteboard's picture is sent only when Claude calls `look_at_whiteboard`.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.
 
 ## "Sync my models"

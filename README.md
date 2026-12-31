@@ -43,6 +43,8 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 
 ## Controls in the headset
 
+The page and the panel are in Spanish while the speech language is Spanish, and in English otherwise. The English names are used here.
+
 | Gesture | Result |
 | --- | --- |
 | Pinch near the model with one hand | Move and rotate. Let go and it falls onto the board; let go of it tilted and it tips over |
@@ -50,9 +52,13 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
 | Close both fists around the model | Move them apart to explode, together to assemble. A sign shows how far. Open your hands to leave it there. Not while **Ruler** is on |
 | Poke **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
-| Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 10. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. Imported models also show their real size |
+| Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 10. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. They also show the length on the real thing when the model isn't at its true size |
 | Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Pinch within 10 cm of it to paint, like holding a marker, and open your fingers to stop. A ring shows where the line will go. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
 | Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
+| Poke **Add** | Choose a model to put beside the others, up to six. The last one you took in your hand is the selected one: the panel and Claude work on it. **Remove** takes it off the board, but not out of the list |
+| Poke **True size** | Shows the selected model as big as the real thing. Poke it again for the normal size |
+| Poke **Motion** | Stops or starts the moving parts of models that have them |
+| **Models**, then **Export STL** | Saves the selected model for a 3D printer, assembled, in millimetres. It goes to your PC when you are connected to it, otherwise it is a download |
 | Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
@@ -66,6 +72,9 @@ Say "make the rails red", "hide the laptop", "lift the left pad ten centimetres"
 Claude can change the colour, size, visibility and position of parts, switch models, and explode them.
 
 It can also build: "build me a lighthouse on a rock", "add a sailing boat next to it", "cut a round hole in the tank".
+You can have it add a model beside the others, make wheels or propellers turn, or set a measurement: "make it 12 cm long".
+It can also build what you sketch: draw on the whiteboard and say "build what I drew". The drawing is sent to Claude only when it
+looks at it for a request like that.
 Claude writes modelling code, which `workshop.js` runs in a sealed worker with no access to the page, your data or the
 network. Built models are saved in that browser only, and clearing its site data deletes them, unless
 you use your PC (see [Your models on your PC](#your-models-on-your-pc)). Changing one of the models
@@ -122,7 +131,7 @@ Recordings are never saved, and only what follows "Claude" is sent to Claude.
 The bridge also keeps the models you build on the PC, so they survive clearing the browser and show up on every device that
 connects to it. They go in `.private/builds`, or in the folder named in `.private/bridge/builds.txt` or `DESK_BUILDS`.
 The browser keeps its own copy too. Both sides are matched when you connect or press **Reload**, and the newest version wins.
-Deleted models move to the `deleted` folder there, which is never emptied. Claude itself can't reach these files.
+Deleted models move to the `deleted` folder there, which is never emptied. STL files go in the `stl` folder there, and none is ever replaced. Claude itself can't reach these files.
 
 ## Run locally
 

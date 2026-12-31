@@ -4,7 +4,7 @@
 const NPM = 'https://cdn.jsdelivr.net/npm/', THREE_VERSION = '0.188.0';
 const LIBRARIES = { bvh: NPM + 'three-mesh-bvh@0.10.1/build/index.module.js', csg: NPM + 'three-bvh-csg@0.0.19/build/index.module.js' };
 const START_LIMIT = 30000, RUN_LIMIT = 25000;         // ms
-const MAX_PARTS = 400, MAX_TRIANGLES = 500000;
+const MAX_PARTS = 400, MAX_TRIANGLES = 500000, MAX_MOTIONS = 4;
 
 /** A mesh as one plain geometry in its root's space. Also used inside the worker. */
 export function bake(THREE, mesh, toRoot) {
@@ -48,6 +48,7 @@ function workerMain(THREE, CSG, extras, bake) {
       mesh.name = p.name;
       mesh.visible = p.visible;
       mesh.userData.source = id;
+      if (p.motion) mesh.userData.motion = p.motion;
       originals.push({ material: mesh.material, look: JSON.stringify(mesh.material.toJSON()) });
       model.add(mesh);
     });
@@ -81,8 +82,24 @@ function workerMain(THREE, CSG, extras, bake) {
       return a;
     };
     const box = (object) => { object.updateWorldMatrix(true, true); return new THREE.Box3().setFromObject(object, true); };
-    const names = ['THREE', 'model', 'add', 'cut', 'join', 'intersect', 'box', 'material', 'RoundedBoxGeometry', 'BufferGeometryUtils'];
-    const values = [THREE, model, add, combine(CSG.SUBTRACTION), combine(CSG.ADDITION), combine(CSG.INTERSECTION), box, material, extras.RoundedBoxGeometry, extras.BufferGeometryUtils];
+    // Motions are kept as plain numbers, in the mesh's own space, so they follow it if the code moves it afterwards.
+    const way = (axis) => new THREE.Vector3(...({ x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[axis] ?? axis)).normalize();
+    const moving = (things, axis, at, motion) => {
+      for (const mesh of [things].flat()) {
+        if (!mesh?.isMesh) throw new Error('Only a mesh can be given a motion.');
+        const centre = at ? new THREE.Vector3(...at) : box(mesh).getCenter(new THREE.Vector3());
+        mesh.updateWorldMatrix(true, false);
+        const back = mesh.matrixWorld.clone().invert();
+        (mesh.userData.motion = [...(mesh.userData.motion ?? [])]).push({ ...motion, axis: way(axis).transformDirection(back).toArray(), at: centre.applyMatrix4(back).toArray() });
+      }
+      return things;
+    };
+    const spin = (mesh, axis, rpm, at) => moving(mesh, axis, at, { kind: 'spin', amount: rpm, period: 1, phase: 0 });
+    const swing = (mesh, axis, degrees, seconds, at, phase = 0) => moving(mesh, axis, at, { kind: 'swing', amount: degrees, period: seconds, phase });
+    const slide = (mesh, axis, distance, seconds, phase = 0) => moving(mesh, axis, null, { kind: 'slide', amount: distance, period: seconds, phase });
+    const still = (things) => { for (const mesh of [things].flat()) delete mesh.userData.motion; return things; };
+    const names = ['THREE', 'model', 'add', 'cut', 'join', 'intersect', 'box', 'material', 'RoundedBoxGeometry', 'BufferGeometryUtils', 'spin', 'swing', 'slide', 'still'];
+    const values = [THREE, model, add, combine(CSG.SUBTRACTION), combine(CSG.ADDITION), combine(CSG.INTERSECTION), box, material, extras.RoundedBoxGeometry, extras.BufferGeometryUtils, spin, swing, slide, still];
     new Function(...names, '"use strict";\n' + code)(...values);
 
     model.updateMatrixWorld(true);
@@ -95,6 +112,9 @@ function workerMain(THREE, CSG, extras, bake) {
       for (const n of shape.position) if (!Number.isFinite(n)) throw new Error(`"${o.name}" has points that are not numbers.`);
       out.push({
         ...shape, name: o.name || 'part', visible: o.visible,
+        motion: o.userData.motion?.map((m) => ({
+          ...m, axis: new THREE.Vector3(...m.axis).transformDirection(o.matrixWorld).toArray(), at: new THREE.Vector3(...m.at).applyMatrix4(o.matrixWorld).toArray(),
+        })) ?? null,
         source: was && was.material === m && was.look === JSON.stringify(m.toJSON()) ? o.userData.source : null,
         look: {
           color: '#' + (m.color?.getHexString() ?? 'b8bcc4'), metalness: m.metalness ?? 0, roughness: m.roughness ?? 0.7, opacity: m.transparent ? m.opacity : 1,
@@ -186,6 +206,16 @@ function answer(port, limit, late) {
   });
 }
 
+/** Motions come from code or a file, so only the expected numbers are kept. Null when there are none. */
+export function cleanMotion(list) {
+  if (!Array.isArray(list)) return null;
+  const good = (v, most) => Number.isFinite(v) && Math.abs(v) <= most;
+  const kept = list.filter((m) => ['spin', 'swing', 'slide'].includes(m?.kind) && good(m.amount, 1e5) && good(m.phase, 1e5) && m.period >= 0.05 && m.period <= 3600
+    && [m.axis, m.at].every((v) => Array.isArray(v) && v.length === 3 && v.every((n) => good(n, 1e6))) && Math.hypot(...m.axis) > 0.5)
+    .slice(0, MAX_MOTIONS).map(({ kind, amount, period, phase, axis, at }) => ({ kind, amount: kind === 'spin' ? Math.max(-600, Math.min(600, amount)) : amount, period, phase, axis, at }));
+  return kept.length ? kept : null;
+}
+
 /** Runs code on a copy of `parts` (an empty list for a new model) and returns the new list of parts. */
 let queue = Promise.resolve();
 export function build(code, parts = []) {
@@ -198,6 +228,7 @@ export function build(code, parts = []) {
     if (made.length > MAX_PARTS) throw new Error(`That is ${made.length} parts; the most is ${MAX_PARTS}. Merge small repeated ones.`);
     const triangles = made.reduce((sum, p) => sum + p.index.length / 3, 0);
     if (triangles > MAX_TRIANGLES) throw new Error(`That is ${Math.round(triangles)} triangles; the most is ${MAX_TRIANGLES}. Use fewer segments.`);
+    for (const part of made) part.motion = cleanMotion(part.motion);
     return made;
   });
   queue = job.catch(() => {});
@@ -234,10 +265,10 @@ export const saved = {
 const MAGIC = 0x31424448;                               // "HDB1"
 const ARRAYS = [['position', Float32Array, 3], ['normal', Float32Array, 3], ['uv', Float32Array, 2], ['index', Uint32Array, 3]];
 /** The start of the file, the length of a JSON header, the header, then all the arrays one after another. */
-export function pack({ file, name, keepPlace, time, parts }) {
-  const arrays = [], head = { file, name, keepPlace, time, parts: parts.map(({ name, visible, look, ref, ...p }) => {
+export function pack({ file, name, keepPlace, time, real, parts }) {
+  const arrays = [], head = { file, name, keepPlace, time, real, parts: parts.map(({ name, visible, look, ref, motion, ...p }) => {
     const sizes = ARRAYS.map(([key]) => { if (p[key]) arrays.push(p[key]); return p[key]?.length ?? 0; });
-    return { name, visible, look, ref, sizes };
+    return { name, visible, look, ref, motion, sizes };
   }) };
   const text = new TextEncoder().encode(JSON.stringify(head)), pad = -text.length & 3;
   return new Blob([new Uint32Array([MAGIC, text.length + pad]), text, ' '.repeat(pad), ...arrays]);
@@ -253,9 +284,37 @@ export function unpack(buffer) {
       part[key] = new Kind(buffer.slice(at, at += sizes[i] * 4));
       if (part[key].length !== sizes[i]) throw new Error('This saved build is incomplete.');
     });
+    part.motion = cleanMotion(part.motion);
     const count = part.position.length / 3;
     if (part.normal?.length !== part.position.length || part.index.some((n) => n >= count)) throw new Error('This saved build is damaged.');
     return part;
   });
   return record;
+}
+
+/* ------------------------------------------------------- for a 3D printer */
+/** A binary STL in millimetres, standing on z = 0. parts: { position, index } with y up; scale turns their units into mm. */
+export function stl(parts, scale) {
+  let low = Infinity, count = 0;
+  for (const { position, index } of parts) {
+    for (const i of index) low = Math.min(low, position[i * 3 + 1]);
+    count += index.length / 3;
+  }
+  const view = new DataView(new ArrayBuffer(84 + count * 50)), v = new Float32Array(9);
+  view.setUint32(80, count, true);
+  let at = 84;
+  for (const { position, index } of parts) {
+    for (let i = 0; i < index.length; i += 3) {
+      for (let c = 0; c < 3; c++) {
+        const p = index[i + c] * 3;
+        v[c * 3] = position[p] * scale; v[c * 3 + 1] = -position[p + 2] * scale; v[c * 3 + 2] = (position[p + 1] - low) * scale;
+      }
+      const ax = v[3] - v[0], ay = v[4] - v[1], az = v[5] - v[2], bx = v[6] - v[0], by = v[7] - v[1], bz = v[8] - v[2];
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, long = Math.hypot(nx, ny, nz) || 1;
+      view.setFloat32(at, nx / long, true); view.setFloat32(at + 4, ny / long, true); view.setFloat32(at + 8, nz / long, true);
+      for (let k = 0; k < 9; k++) view.setFloat32(at + 12 + k * 4, v[k], true);
+      at += 50;
+    }
+  }
+  return new Blob([view], { type: 'model/stl' });
 }

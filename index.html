@@ -107,6 +107,10 @@
           <button id="reset" type="button">Reset</button>
           <button id="reload" type="button">Reload</button>
         </div>
+        <div class="row">
+          <button id="stl" type="button">Export STL</button>
+          <button id="truesize" type="button">True size</button>
+        </div>
       </div>
     </details>
     <details name="settings">
@@ -147,9 +151,9 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
-import { bake, build, pack, unpack, saved as savedBuilds } from './workshop.js?v=2';   // raise v when workshop.js changes
+import { bake, build, pack, stl, unpack, saved as savedBuilds } from './workshop.js?v=3';   // raise v when workshop.js changes
 import { createBody, measure } from './physics.js?v=5';   // raise v when physics.js changes
-import { createTalk } from './voice.js?v=15';   // raise v when voice.js changes, so caches never mix versions
+import { createTalk } from './voice.js?v=16';   // raise v when voice.js changes, so caches never mix versions
 
 /* ------------------------------------------------------------------ config */
 const DESK_HEIGHT = 1.1;        // model centre above the floor (m)
@@ -174,6 +178,64 @@ const CDN = 'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/';
 
 const $ = (id) => document.getElementById(id);
 const ui = { model: $('model'), explode: $('explode'), holo: $('holo'), status: $('status'), hint: $('hint'), enter: $('enter') };
+
+/* ---------------------------------------------------------------- language */
+// The page is written in English. With Spanish chosen as the speech language, these are shown instead.
+const ES = {
+  'Models': 'Modelos', 'Next': 'Otro', 'Done': 'Listo', 'Assemble': 'Montar', 'Explode': 'Explotar', 'Gravity': 'Gravedad', 'Ruler': 'Regla', 'Whiteboard': 'Pizarra',
+  'Hologram': 'Holograma', 'True size': 'Tamaño real', 'Motion': 'Movimiento', 'Add': 'Añadir', 'Remove': 'Quitar', 'Reset': 'Reiniciar', 'Reset layout': 'Recolocar', 'Unlock': 'Soltar', 'Lock': 'Fijar',
+  'Undo': 'Deshacer', 'Exit AR': 'Salir de AR', 'Delete': 'Borrar', 'New': 'Nueva', 'Thick': 'Grueso', 'Eraser': 'Goma', 'Clear': 'Borrar todo',
+  'Reload Models': 'Recargar', 'Export STL': 'Exportar STL', 'More': 'Más', 'No rulers yet': 'Aún no hay reglas',
+  'Talk': 'Hablar', 'Wait…': 'Espera…', 'Send': 'Enviar', 'Stop': 'Parar', 'Send now': 'Enviar ya',
+  'Layout unlocked': 'Todo suelto', 'Pinch to move it. Two hands turn a board': 'Pellizca para mover. Con dos manos, gira',
+  'Rulers': 'Reglas', 'Pinch an end or the middle': 'Pellizca un extremo o el centro', 'Poke New to add one': 'Toca Nueva para añadir una',
+  'Delete a ruler first': 'Borra antes una regla', 'Delete one first': 'Borra antes una',
+  'One part, nothing to explode': 'Una sola pieza', 'parts': 'piezas', 'of': 'de', 'on the board': 'en la mesa',
+  'Choose what to add': 'Elige qué añadir', 'It goes beside the others': 'Se pondrá al lado de los demás',
+  'The board is full': 'La mesa está llena', 'Take one off first': 'Quita antes uno',
+  'Only one model left': 'Solo queda un modelo', 'Add another one first': 'Añade antes otro',
+  'True size unknown': 'Tamaño real desconocido', 'Tell Claude how big it is': 'Dile a Claude cuánto mide',
+  'Nothing moves in this model': 'Este modelo no se mueve', 'Ask Claude to make it move': 'Pídele a Claude que lo mueva',
+  'STL saved on your PC': 'STL guardado en tu PC', 'STL downloaded': 'STL descargado', 'Could not export': 'No se pudo exportar',
+  'The whiteboard is full': 'La pizarra está llena', 'Erase something first': 'Borra algo antes',
+  'Could not save the drawing': 'No se pudo guardar el dibujo', 'It will be lost when you leave': 'Se perderá al salir',
+  'Pinch near it to paint': 'Pellizca cerca para pintar', 'On your left. Pinch near it to paint': 'A tu izquierda. Pellizca cerca para pintar',
+  'Whiteboard on. Pinch near it to paint': 'Pizarra puesta. Pellizca cerca para pintar',
+  'Both boards fixed here': 'Mesa y pizarra fijadas aquí', 'They will be here next time': 'Seguirán aquí la próxima vez',
+  'Board fixed here': 'Mesa fijada aquí', 'It will be in this place next time': 'Seguirá aquí la próxima vez',
+  'Could not fix the board': 'No se pudo fijar la mesa', 'Could not fix the whiteboard': 'No se pudo fijar la pizarra', 'Could not fix the desk': 'No se pudo fijar la mesa',
+  'Could not fix the boards': 'No se pudieron fijar', 'Next time it starts next to you': 'La próxima vez saldrá junto a ti',
+  'Loading models…': 'Cargando modelos…', 'Loading…': 'Cargando…', 'Load failed.': 'No se pudo cargar.', 'Could not load': 'No se pudo cargar',
+  'Unlocking…': 'Desbloqueando…', 'Wrong password. Try again.': 'Contraseña incorrecta. Prueba otra vez.', 'Could not unlock.': 'No se pudo desbloquear.',
+  'Checking…': 'Comprobando…', 'Enter MR Desk': 'Entrar en AR', 'Needs a Quest headset': 'Hacen falta unas Quest',
+  'Your 3D models, floating over your real desk.': 'Tus modelos 3D, flotando sobre tu mesa real.',
+  'Open this page in the Quest browser to see your models over your real desk. Here you can drag to look around.': 'Abre esta página en el navegador de las Quest para ver tus modelos sobre tu mesa real. Aquí puedes arrastrar para mirar.',
+  'This browser cannot show your room. Use the Browser app inside the headset, not a PC link.': 'Este navegador no puede mostrar tu habitación. Usa el navegador de las propias gafas, no un enlace al PC.',
+  'Could not show your room.': 'No se pudo mostrar tu habitación.', 'Passthrough is not available in this session.': 'No se puede ver la habitación en esta sesión.',
+  'Your models are locked': 'Tus modelos están bloqueados', 'Password': 'Contraseña', 'Lock my models': 'Bloquear mis modelos',
+  'Preview and models': 'Vista previa y modelos', 'Model': 'Modelo', 'Board height': 'Altura de la mesa', 'Hologram accent': 'Efecto holograma', 'Reload': 'Recargar',
+  'Talk to Claude': 'Hablar con Claude', 'Claude API key': 'Clave de API de Claude', 'Paste your key': 'Pega tu clave', 'Remember on this device': 'Recordar en este dispositivo', 'Connect': 'Conectar',
+  'Ask for a change': 'Pide un cambio', 'Make the rails red': 'Pinta los raíles de rojo', 'Allow microphone': 'Permitir micrófono', 'Speech language': 'Idioma',
+  'Say “Claude” to talk in AR': 'Di “Claude” para hablar en AR', '(the Quest beeps)': '(las Quest pitan)', 'Remove API key': 'Quitar la clave de API',
+  'Code shown on your PC': 'Código que sale en tu PC', '8 digits': '8 cifras', 'Disconnect': 'Desconectar',
+};
+const LANGUAGE = 'hologram-desk-language';
+let spanish = true;
+try { spanish = (localStorage.getItem(LANGUAGE) || 'es').startsWith('es'); } catch { /* private mode */ }
+const tr = (text) => (spanish && Object.hasOwn(ES, text) ? ES[text] : text);
+/** The fixed words of the page, with what they say in English. */
+const pageWords = [];
+function translatePage() {
+  document.documentElement.lang = spanish ? 'es' : 'en';
+  if (!pageWords.length) {
+    const walk = document.createTreeWalker($('card'), NodeFilter.SHOW_TEXT);
+    for (let node; (node = walk.nextNode());) {
+      if (node.nodeValue.trim() && !node.parentElement.closest('option, #enter, #hint, #status, #reply, #usage, #talk')) pageWords.push([node, 'nodeValue', node.nodeValue]);
+    }
+    for (const field of document.querySelectorAll('[placeholder]')) pageWords.push([field, 'placeholder', field.placeholder]);
+  }
+  for (const [node, key, text] of pageWords) node[key] = text.replace(text.trim(), tr(text.trim()));
+}
 
 /* ---------------------------------------------------------------- renderer */
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -336,16 +398,16 @@ beam.visible = false;
 board.add(beam);
 
 /* ----------------------------------------------------------- pokeable panel */
-// One glass window with four rows, and a bar for Claude below it. All sizes are in metres.
-const PANEL_W = 0.46, PANEL_H = 0.329;
-const WINDOW_H = 0.246, BAR_H = 0.075;
+// One glass window with five rows, and a bar for Claude below it. All sizes are in metres.
+const PANEL_W = 0.46, PANEL_H = 0.385;
+const WINDOW_H = 0.302, BAR_H = 0.075;
 const INNER = 0.214;                                  // half the usable width
-const ROW_Y = [0.1255, 0.0695, 0.0135, -0.0425], BTN_H = 0.046;
+const ROW_Y = [0.1535, 0.0975, 0.0415, -0.0145, -0.0705], BTN_H = 0.046;
 const TRACK_HALF = 0.092, TRACK_Y = ROW_Y[1];
-const ROWS = 5;                                       // models per page in the list
+const ROWS = 6;                                       // models per page in the list
 const PRESS_Z = 0.006, REARM_Z = 0.02;
 const panel = new THREE.Group();
-panel.position.set(0, -0.297, 0.332);
+panel.position.set(0, -0.317, 0.352);
 panel.rotation.x = -Math.PI / 4;
 desk.add(panel);
 // Where the panel belongs, relative to the desk. Dragging it while unlocked changes this.
@@ -484,7 +546,7 @@ function drawMic(ctx, x, y, size, color) {
   ctx.beginPath(); ctx.roundRect(x - size * 0.16, y - size * 0.5, size * 0.32, size * 0.58, size * 0.16); ctx.fill();
   ctx.beginPath(); ctx.arc(x, y - size * 0.08, size * 0.31, 0, Math.PI); ctx.moveTo(x, y + size * 0.23); ctx.lineTo(x, y + size * 0.46); ctx.stroke();
 }
-/** kind: '' for a normal button, 'talk' for the Claude button, 'ink' for a colour. root: the panel, or the whiteboard. */
+/** kind: '' for a normal button, 'name' for the name of a model, 'talk' for the Claude button, 'ink' for a colour. root: the panel, or the whiteboard. */
 function addButton(label, x, y, w, h, action, isOn = null, kind = '', root = panel) {
   const button = { root, label, on: false, x, y, w, h, action, isOn, hover: false, flash: 0, lift: 0 };
   const b = canvasPlane(w, h, (ctx, cw, ch) => {
@@ -498,10 +560,11 @@ function addButton(label, x, y, w, h, action, isOn = null, kind = '', root = pan
     ctx.fillStyle = back; ctx.fill();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const icon = kind === 'talk' && button.label === 'Talk' ? 64 : 0;
-    fitText(ctx, button.label, cw - 56 - icon, kind === 'talk' ? 54 : 44, 600);
-    if (icon) drawMic(ctx, cw / 2 - ctx.measureText(button.label).width / 2 - 14, ch / 2, 62, front);
+    const label = kind === 'name' ? button.label : tr(button.label);
+    fitText(ctx, label, cw - 56 - icon, kind === 'talk' ? 54 : 44, 600);
+    if (icon) drawMic(ctx, cw / 2 - ctx.measureText(label).width / 2 - 14, ch / 2, 62, front);
     ctx.fillStyle = front;
-    ctx.fillText(button.label, cw / 2 + icon / 2 - (icon ? 4 : 0), ch / 2 + 2);
+    ctx.fillText(label, cw / 2 + icon / 2 - (icon ? 4 : 0), ch / 2 + 2);
   });
   button.mesh = b.mesh;
   button.redraw = b.redraw;
@@ -517,26 +580,106 @@ const onSlider = (p) => !listOpen && !unlocked && Math.abs(p.y - TRACK_Y) < BTN_
 const hits = (b, p, root = panel) => b.root === root && b.mesh.visible && (!unlocked || b === lockButton || b === resetButton || b === exitButton) && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
 
 /* ------------------------------------------------------------ model state */
-// `holder` is what the hands move; it eases toward the target transform.
-const holder = new THREE.Group();
-holder.position.copy(desk.position);
-scene.add(holder);
-// Gravity moves this target too, whenever no hand holds the model.
-const targetPos = desk.position.clone();
-const targetQuat = new THREE.Quaternion();
+/* Each model on the board has a slot: where it is, how big, how far exploded, and its own gravity. The names below
+   belong to one slot at a time, which enter() chooses, so most of the code only deals with one model. `selected` is the
+   one the user last touched: the panel, the hands and Claude work on that one. */
+const MAX_SLOTS = 6;
+const PLACES = [[0, 0], [-0.52, 0], [0.52, 0], [-0.26, -0.46], [0.26, -0.46], [-0.76, -0.42]];      // where models start, from the middle (m)
+const slots = [];
+let active = null, selected = null;
+// `holder` is what the hands move; it eases toward the target transform. Gravity moves the target too, when no hand holds it.
+let holder, targetPos, targetQuat, body;
 let targetScale = 1;
-const body = createBody(targetPos, targetQuat, () => { grid.material.uniforms.landing.value = 1; });
+let current = null;
+let explodeTarget = 0, explodeNow = 0;
+function enter(slot) {
+  if (active) {
+    active.targetScale = targetScale;
+    active.current = current;
+    active.explodeTarget = explodeTarget;
+    active.explodeNow = explodeNow;
+  }
+  active = slot;
+  holder = slot.holder;
+  targetPos = slot.targetPos;
+  targetQuat = slot.targetQuat;
+  body = slot.body;
+  targetScale = slot.targetScale;
+  current = slot.current;
+  explodeTarget = slot.explodeTarget;
+  explodeNow = slot.explodeNow;
+}
+/** Runs something for every model on the board, then goes back to the one it was at. */
+function eachSlot(action) {
+  const was = active;
+  for (let i = 0; i < slots.length; i++) { enter(slots[i]); action(slots[i]); }
+  enter(was);
+}
+const slotOf = (model) => (current === model ? active : slots.find((s) => s !== active && s.current === model)) ?? null;
+function makeSlot(place) {
+  const pos = desk.position.clone(), quat = new THREE.Quaternion();
+  const slot = {
+    place, holder: new THREE.Group(), targetPos: pos, targetQuat: quat, targetScale: 1, current: null, explodeTarget: 0, explodeNow: 0,
+    throwing: new THREE.Vector3(), lastPos: new THREE.Vector3(),
+    body: createBody(pos, quat, () => { if (slot === selected) grid.material.uniforms.landing.value = 1; }),
+  };
+  slot.body.gravity = gravity;
+  slot.holder.position.copy(pos);
+  scene.add(slot.holder);
+  slots.push(slot);
+  return slot;
+}
+/** Makes another model the one that the panel and Claude work on. */
+function select(slot) {
+  if (slot === selected) return;
+  enter(slot);
+  selected = slot;
+  two.active = false;
+  if (!renderer.xr.isPresenting) ui.explode.value = explodeTarget;
+  if (current) ui.model.value = current.file;
+  drawRows();
+  describe();
+}
+/** A new empty place on the board, away from the others. It is selected; show() fills it. */
+function addSlot() {
+  const spot = (i) => placePoint(_v, PLACES[i]);
+  let best = -1, most = -1;
+  for (let i = 0; i < PLACES.length; i++) {
+    if (slots.some((s) => s.place === i)) continue;
+    spot(i);
+    const room = Math.min(...slots.map((s) => Math.hypot(s.targetPos.x - _v.x, s.targetPos.z - _v.z)));
+    if (room > 0.42) { best = i; break; }
+    if (room > most) { most = room; best = i; }
+  }
+  const slot = makeSlot(best);
+  enter(slot);
+  selected = slot;
+  two.active = false;
+  goHome();
+  holder.position.copy(targetPos);
+  holder.quaternion.copy(targetQuat);
+  return slot;
+}
+function removeSlot(slot) {
+  if (slots.length < 2) return;
+  if (slot === selected) { dropAll(); select(slots.findLast((s) => s !== slot)); }
+  slot.current?.pivot.removeFromParent();
+  slot.holder.removeFromParent();
+  slots.splice(slots.indexOf(slot), 1);
+  drawRows();
+  describe();
+}
 const floor = { x: 0, y: 0, z: 0, halfW: BOARD_W / 2, halfD: BOARD_D / 2, cos: 1, sin: 0, homeX: 0, homeZ: 0, homeYaw: 0 };   // the top of the board, for the physics
 
 let models = [];
-let current = null;
-let explodeTarget = 0, explodeNow = 0;
-let gravity = true, hologram = true, loading = false;
+let gravity = true, hologram = true, motion = true, loading = false;
 const ruler = { on: false, selected: null }, rulers = [];
 
+enter(selected = makeSlot(0));
+
 function say(text, onPanel = text) {
-  ui.status.textContent = text;
-  readout.redraw(onPanel);
+  ui.status.textContent = tr(text);
+  readout.redraw(Array.isArray(onPanel) ? onPanel.map(tr) : tr(onPanel));
 }
 function setExplode(v) {
   explodeTarget = THREE.MathUtils.clamp(v, 0, 1);
@@ -547,12 +690,12 @@ function measureModel(changed = false) {
   if (current.outline && !changed) { body.shape = current.outline; return; }
   const { pivot, parts } = current, inverse = new THREE.Matrix4(), poses = [];
   for (const amount of [0, 1]) {
-    applyExplode(amount);
+    poseParts(amount);
     pivot.updateWorldMatrix(true, true);
     inverse.copy(pivot.matrixWorld).invert().premultiply(pivot.matrix);
     poses.push(parts.map(({ mesh }) => new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld)));
   }
-  applyExplode(explodeNow);
+  poseParts(explodeNow);
   const seen = parts.map(({ mesh }, i) => ({ mesh, from: poses[0][i], to: poses[1][i] }))
     .filter(({ mesh }) => mesh.visible && mesh.geometry?.attributes.position?.count);
   body.shape = current.outline = seen.length ? measure(THREE, seen) : null;
@@ -564,9 +707,10 @@ function setBoard(y) {
 const BOARD_KEY = 'hologram-desk-board';
 function saveBoard() { try { localStorage.setItem(BOARD_KEY, boardY.toFixed(3)); } catch { /* private mode */ } }
 /** Where a model starts, as a world point: in front of the user, but never past the edge of a turned board. */
-function homePoint(point) {
+function homePoint(point) { return placePoint(point, PLACES[active.place]); }
+function placePoint(point, [x, z]) {
   board.updateWorldMatrix(true, false);
-  board.worldToLocal(point.copy(desk.position));
+  board.worldToLocal(point.set(x, 0, z).applyQuaternion(desk.quaternion).add(desk.position));
   point.x = THREE.MathUtils.clamp(point.x, 0.2 - BOARD_W / 2, BOARD_W / 2 - 0.2);
   point.z = THREE.MathUtils.clamp(point.z, 0.2 - BOARD_D / 2, BOARD_D / 2 - 0.2);
   board.localToWorld(point).y = desk.position.y;
@@ -578,6 +722,13 @@ function goHome() {
   targetScale = 1;
   body.rest();
 }
+/** Every model back at its own place, at once or gliding there. */
+function allHome(now = false) {
+  eachSlot(() => {
+    goHome();
+    if (now) { holder.position.copy(targetPos); holder.quaternion.copy(targetQuat); }
+  });
+}
 function resetModel() {
   setExplode(0);
   goHome();
@@ -587,22 +738,32 @@ function describe() {
   if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch to move it. Two hands turn a board']); return; }
   if (ruler.on) {
     const at = rulers.indexOf(ruler.selected) + 1;
-    const title = at ? `Ruler ${at} of ${rulers.length}` : 'Rulers';
+    const title = at ? `${tr('Ruler')} ${at} ${tr('of')} ${rulers.length}` : 'Rulers';
     say(title, [title, at ? 'Pinch an end or the middle' : 'Poke New to add one']);
     return;
   }
   if (!current) return;
   const n = current.parts.length;
-  const detail = `${n === 1 ? 'One part, nothing to explode' : n + ' parts'}  ·  ${models.indexOf(current) + 1} of ${models.length}`;
+  const detail = `${n === 1 ? tr('One part, nothing to explode') : `${n} ${tr('parts')}`}  ·  ${slots.length > 1 ? `${slots.length} ${tr('on the board')}` : `${models.indexOf(current) + 1} ${tr('of')} ${models.length}`}`;
   say(`${current.name}  ·  ${detail}`, [current.name, detail]);
 }
+/** Shows a model in the selected place, or selects it if it is already on the board. */
 function show(index) {
   if (!models.length) return;
-  if (current) holder.remove(current.pivot);
-  current = models[(index + models.length) % models.length];
+  const model = models[(index + models.length) % models.length], other = slotOf(model);
+  if (other && other !== active) { select(other); return; }
+  put(model);
+  ui.model.value = current.file;
+  page = Math.floor(models.indexOf(current) / perPage());
+  drawRows();
+  describe();
+}
+function put(model) {
+  current?.pivot.removeFromParent();
+  current = active.current = model;
   explodeNow = 0;
   setExplode(0);
-  applyExplode(0);
+  poseParts(0);
   applyHologram();
   holder.add(current.pivot);
   measureModel();
@@ -612,18 +773,85 @@ function show(index) {
     targetQuat.setFromAxisAngle(desk.up, Math.atan2(_v.x, _v.z));
     if (body.mode !== 'float') body.rest(true);
   }
-  ui.model.value = current.file;
-  page = Math.floor(models.indexOf(current) / perPage());
-  drawRows();
-  describe();
 }
-const nextModel = () => show(models.indexOf(current) + 1);
+/** The next model that isn't on the board yet. */
+function nextModel() {
+  for (let i = 1; i < models.length; i++) {
+    const at = (models.indexOf(current) + i) % models.length;
+    if (!slotOf(models[at])) { show(at); return; }
+  }
+}
+let adding = false;
+function startAdding() {
+  if (slots.length >= MAX_SLOTS) { say('The board is full', ['The board is full', 'Take one off first']); return; }
+  openList(true);
+  adding = true;
+  say('Choose what to add', ['Choose what to add', 'It goes beside the others']);
+}
 function setHologram(on) {
   hologram = ui.holo.checked = on;
-  applyHologram();
+  eachSlot(applyHologram);
 }
 
-function setGravity(on) { gravity = body.gravity = on; }
+/* True size: `real` is how many real centimetres one centimetre on the desk stands for, at size 1. */
+const TRUE_MIN = 0.03, TRUE_MAX = 6;
+const canTrueSize = () => current?.real >= TRUE_MIN && current.real <= TRUE_MAX;
+const atTrueSize = () => canTrueSize() && Math.abs(targetScale / current.real - 1) < 0.005;
+function setTrueSize(on) {
+  if (!on) { targetScale = 1; return; }
+  if (!current?.real) { say('True size unknown', ['True size unknown', 'Tell Claude how big it is']); return; }
+  if (!canTrueSize()) {
+    const { x, y, z } = modelSize(), text = lengthText(Math.max(x, y, z) * current.real);
+    say(spanish ? `Mide ${text}: no cabe a tamaño real` : `It is ${text}: true size doesn't fit`, [spanish ? `Mide ${text}` : `It is ${text}`, spanish ? 'A tamaño real no se vería bien' : 'True size would not work here']);
+    return;
+  }
+  targetScale = current.real;
+}
+/** Width, height and depth of the selected model on the desk at size 1, in metres. */
+function modelSize() {
+  poseParts(0);
+  holder.updateWorldMatrix(true, true);
+  const back = holder.matrixWorld.clone().invert(), all = new THREE.Box3(), one = new THREE.Box3(), v = new THREE.Vector3();
+  for (const { mesh } of current.parts) {
+    if (!mesh.visible) continue;
+    const to = back.clone().multiply(mesh.matrixWorld);
+    if (mesh.isInstancedMesh) { if (!mesh.boundingBox) mesh.computeBoundingBox(); all.union(one.copy(mesh.boundingBox).applyMatrix4(to)); continue; }
+    const points = mesh.geometry?.attributes.position;
+    if (points) for (let i = 0; i < points.count; i++) all.expandByPoint(v.fromBufferAttribute(points, i).applyMatrix4(to));
+  }
+  poseParts(explodeNow);
+  return all.isEmpty() ? new THREE.Vector3() : all.getSize(new THREE.Vector3());
+}
+function setMotion(on) { motion = on; }
+
+/** Saves the selected model for a 3D printer: on the PC when connected to it, otherwise as a download. */
+async function exportStl() {
+  const model = current;
+  if (!model) throw new Error('No model is loaded.');
+  if (model.build?.secret || model.file.startsWith('locked/')) throw new Error(spanish ? 'Los modelos bloqueados no se exportan.' : 'Locked models are not exported.');
+  // The shapes are in desk centimetres. Without a true size they keep the size they have now.
+  const parts = flatten().filter((p) => p.visible), file = stl(parts, 10 * (model.real ?? targetScale));
+  if (!parts.length) throw new Error('It has no visible parts.');
+  const size = modelSize().multiplyScalar(1000 * (model.real ?? targetScale)), dimensions = size.toArray().map((n) => Math.round(n * 10) / 10);
+  if (talk.keeps) {
+    const { name } = await talk.pc('builds/stl?name=' + encodeURIComponent(model.name), file);
+    say('STL saved on your PC', ['STL saved on your PC', name]);
+    return `Saved on the user's PC as ${name}, ${dimensions.join(' x ')} mm (width, height, depth).`;
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = model.name.replace(/[^\p{L}\p{N} -]+/gu, ' ').trim() + '.stl';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  say('STL downloaded', ['STL downloaded', link.download]);
+  return `Downloaded in the browser as ${link.download}, ${dimensions.join(' x ')} mm (width, height, depth).`;
+}
+function exportButton() { exportStl().catch((err) => { console.warn(err); say(`${tr('Could not export')}. ${err.message}`, ['Could not export', err.message]); }); }
+
+function setGravity(on) {
+  gravity = on;
+  for (const slot of slots) slot.body.gravity = on;
+}
 function setRuler(on) {
   if (ruler.on === on) return;
   ruler.on = on;
@@ -649,7 +877,7 @@ function deleteRuler() {
   describe();
 }
 function addRuler() {
-  if (rulers.length >= MAX_RULERS) { say('Delete a ruler first', ['Delete one first', `${MAX_RULERS} rulers at most`]); return null; }
+  if (rulers.length >= MAX_RULERS) { say('Delete a ruler first', ['Delete one first', spanish ? `${MAX_RULERS} reglas como mucho` : `${MAX_RULERS} rulers at most`]); return null; }
   const made = spareRulers.pop();
   made.text = '';
   made.group.visible = true;
@@ -671,7 +899,7 @@ function slideTo(x) {
   else if (rulers.length) selectRuler(rulers[THREE.MathUtils.clamp(Math.floor((x - STRIP_X + STRIP_W / 2 - STRIP_PAD) / stripCell()), 0, rulers.length - 1)]);
 }
 
-/* Row 1 is always there. Rows 2 to 4 show the controls, or the list of models. */
+/* Row 1 is always there. Rows 2 to 5 show the controls, or the list of models. */
 let listOpen = false;
 // With the ruler on, the second row has the rulers instead of the explode slider.
 function showRows() {
@@ -682,10 +910,12 @@ function showRows() {
 }
 function openList(open) {
   listOpen = open;
+  adding = false;
   listButton.label = open ? 'Done' : 'Models';
   listButton.redraw();
   showRows();
-  reloadButton.mesh.visible = open;
+  reloadButton.mesh.visible = stlButton.mesh.visible = open;
+  if (!open) describe();
   if (open) page = Math.floor(Math.max(0, models.indexOf(current)) / perPage());
   drawRows();
 }
@@ -700,10 +930,20 @@ const mainButtons = [
   addButton('Ruler', -0.0547, ROW_Y[2], 0.1, BTN_H, () => setRuler(!ruler.on), () => ruler.on),
   addButton('Whiteboard', 0.0547, ROW_Y[2], 0.1, BTN_H, () => setWall(!wall.visible), () => wall.visible),
   addButton('Hologram', 0.164, ROW_Y[2], 0.1, BTN_H, () => setHologram(!hologram), () => hologram),
-  addButton('Reset', -0.164, ROW_Y[3], 0.1, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
-  addButton('Unlock', -0.0547, ROW_Y[3], 0.1, BTN_H, () => { setUnlocked(!unlocked); if (!unlocked) fixed.save = renderer.xr.isPresenting; }, () => unlocked),
-  addButton('Undo', 0.0547, ROW_Y[3], 0.1, BTN_H, () => undoButton()),
-  addButton('Exit AR', 0.164, ROW_Y[3], 0.1, BTN_H, () => renderer.xr.getSession()?.end()),
+  addButton('True size', -0.164, ROW_Y[3], 0.1, BTN_H, () => setTrueSize(!atTrueSize()), () => atTrueSize()),
+  addButton('Motion', -0.0547, ROW_Y[3], 0.1, BTN_H, () => {
+    if (!current?.moves) say('Nothing moves in this model', ['Nothing moves in this model', 'Ask Claude to make it move']);
+    else setMotion(!motion);
+  }, () => motion && !!current?.moves),
+  addButton('Add', 0.0547, ROW_Y[3], 0.1, BTN_H, () => startAdding()),
+  addButton('Remove', 0.164, ROW_Y[3], 0.1, BTN_H, () => {
+    if (slots.length < 2) say('Only one model left', ['Only one model left', 'Add another one first']);
+    else removeSlot(selected);
+  }),
+  addButton('Reset', -0.164, ROW_Y[4], 0.1, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
+  addButton('Unlock', -0.0547, ROW_Y[4], 0.1, BTN_H, () => { setUnlocked(!unlocked); if (!unlocked) fixed.save = renderer.xr.isPresenting; }, () => unlocked),
+  addButton('Undo', 0.0547, ROW_Y[4], 0.1, BTN_H, () => undoButton()),
+  addButton('Exit AR', 0.164, ROW_Y[4], 0.1, BTN_H, () => renderer.xr.getSession()?.end()),
 ];
 
 /* The rulers as numbers on a track: slide a finger along it to choose one. */
@@ -713,7 +953,7 @@ const strip = addPlane(STRIP_W, BTN_H, STRIP_X, TRACK_Y, 2, (ctx, w, h) => {
   ctx.beginPath(); ctx.roundRect(0, 0, w, h, h / 2);
   ctx.fillStyle = '#34353a'; ctx.fill();
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  if (!rulers.length) { ctx.fillStyle = '#d2d2d8'; fitText(ctx, 'No rulers yet', w - 80, 40, 500); ctx.fillText('No rulers yet', w / 2, h / 2 + 2); return; }
+  if (!rulers.length) { ctx.fillStyle = '#d2d2d8'; fitText(ctx, tr('No rulers yet'), w - 80, 40, 500); ctx.fillText(tr('No rulers yet'), w / 2, h / 2 + 2); return; }
   const cell = stripCell() * 3200, size = Math.min(cell, h) / 2 - 5;
   rulers.forEach((one, i) => {
     const x = STRIP_PAD * 3200 + cell * (i + 0.5), chosen = one === ruler.selected;
@@ -766,7 +1006,7 @@ function clearPanel() {
   desk.updateMatrixWorld(true);
   board.worldToLocal(desk.localToWorld(_v.copy(panelPos)));
   if (Math.abs(_v.x) < BOARD_W / 2 + 0.08 && Math.abs(_v.z) < BOARD_D / 2 + 0.08) {
-    panelPos.y = Math.max(panelPos.y, boardY + 0.17);
+    panelPos.y = Math.max(panelPos.y, boardY + 0.19);
     saveLayout();
   }
 }
@@ -799,8 +1039,9 @@ try {
 /* The model list. With more models than rows, the last row turns the page. */
 let page = 0;
 const slot = (i) => [(i % 2 - 0.5) * 0.219, ROW_Y[1 + Math.floor(i / 2)], 0.209, BTN_H];
-const rows = Array.from({ length: ROWS }, (_, i) => addButton('', ...slot(i), () => pickRow(i)));
-const reloadButton = addButton('Reload Models', ...slot(ROWS), () => loadAll(), null, 'inset');
+const rows = Array.from({ length: ROWS }, (_, i) => addButton('', ...slot(i), () => pickRow(i), null, 'name'));
+const reloadButton = addButton('Reload Models', ...slot(ROWS), () => loadAll());
+const stlButton = addButton('Export STL', ...slot(ROWS + 1), () => exportButton());
 const perPage = () => (models.length > ROWS ? ROWS - 1 : ROWS);
 function pickRow(i) {
   if (i === perPage()) {
@@ -809,16 +1050,19 @@ function pickRow(i) {
     return;
   }
   const index = page * perPage() + i;
-  if (models[index] && models[index] !== current) show(index);
+  const model = models[index], add = adding;
   openList(false);
+  if (!model || model === current) return;
+  if (add && !slotOf(model)) addSlot();
+  show(index);
 }
 function drawRows() {
   const n = perPage();
   rows.forEach((row, i) => {
     const more = i === n, model = more ? null : models[page * n + i];
     row.mesh.visible = listOpen && (more || !!model);
-    row.on = !!model && model === current;
-    row.label = more ? `More (${page + 1}/${Math.ceil(models.length / n)})` : model?.name ?? '';
+    row.on = !!model && !!slotOf(model);
+    row.label = more ? `${tr('More')} (${page + 1}/${Math.ceil(models.length / n)})` : model?.name ?? '';
     row.redraw();
   });
 }
@@ -1192,7 +1436,7 @@ $('lock').addEventListener('submit', async (e) => {
     const first = models.findIndex((m) => m.file.startsWith('locked/'));
     if (first >= 0) show(first);
   } catch (err) {
-    say(err.name === 'OperationError' ? 'Wrong password. Try again.' : 'Could not unlock. ' + err.message);
+    say(err.name === 'OperationError' ? 'Wrong password. Try again.' : `${tr('Could not unlock.')} ${err.message}`);
   } finally {
     $('unlock').disabled = false;
   }
@@ -1287,14 +1531,38 @@ function prepare(object, file, name, keepPlace = false) {
   pivot.scale.setScalar(fit);
   if (!keepPlace) pivot.position.copy(center).multiplyScalar(-fit);
   const update = typeof object.userData.update === 'function' ? object.userData.update : null;
-  return { file, name, pivot, parts, update, explodedRadius: explodedRadius * fit, accents: null, painted: [] };
+  // Files are in metres.
+  const real = keepPlace || !/\.(glb|gltf)$/i.test(file) && !file.startsWith('locked/') ? null : 1 / fit;
+  return { file, name, pivot, parts, update, real, moves: false, explodedRadius: explodedRadius * fit, accents: null, painted: [] };
 }
 
-function applyExplode(amount) {
+/** The parts at rest, this far apart. Parts that move are put where they are now by moveParts, in every frame. */
+function poseParts(amount) {
   const parts = current.parts;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     p.mesh.position.copy(p.home).addScaledVector(p.offset, amount);
+    if (p.motion) p.mesh.quaternion.identity();
+  }
+}
+const _turn = new THREE.Quaternion(), _pivot = new THREE.Vector3();
+/** Motions are around fixed points of the assembled model, one after another. An exploded part moves where it is. */
+function moveParts(seconds) {
+  const parts = current.parts;
+  for (let i = 0; i < parts.length; i++) {
+    const { mesh, motion: moves, home, offset } = parts[i];
+    if (!moves) continue;
+    mesh.position.copy(home);
+    mesh.quaternion.identity();
+    for (let k = 0; k < moves.length; k++) {
+      const m = moves[k], wave = m.kind === 'spin' ? 0 : Math.sin((seconds / m.period + m.phase) * Math.PI * 2);
+      if (m.kind === 'slide') { mesh.position.addScaledVector(m.axis, m.amount * wave * mesh.scale.x); continue; }
+      _turn.setFromAxisAngle(m.axis, m.kind === 'spin' ? (seconds * m.amount / 60 % 1) * Math.PI * 2 : m.amount * wave * Math.PI / 180);
+      _pivot.copy(m.at).multiply(mesh.scale).add(home);
+      mesh.position.sub(_pivot).applyQuaternion(_turn).add(_pivot);
+      mesh.quaternion.premultiply(_turn);
+    }
+    mesh.position.addScaledVector(offset, explodeNow);
   }
 }
 
@@ -1370,6 +1638,11 @@ async function loadAll() {
     listModels();
     ui.model.value = wanted;
     if (old.length) {
+      for (const slot of [...slots]) {
+        const file = (slot === active ? current : slot.current)?.file, model = models.find((m) => m.file === file);
+        if (slot === selected) continue;
+        if (model) { enter(slot); put(model); enter(selected); } else removeSlot(slot);
+      }
       show(Math.max(0, models.findIndex((m) => m.file === wanted)));
       old.forEach(dispose);
     } else {
@@ -1377,11 +1650,11 @@ async function loadAll() {
       drawRows();
       describe();
     }
-    if (failed.length) say('Could not load ' + failed.join('; '));
+    if (failed.length) say(`${tr('Could not load')} ${failed.join('; ')}`);
     if (old.length && talk.keeps) matchBuilds();        // Reload also looks for models made on another device
   } catch (err) {
     console.error(err);
-    say('Load failed. ' + err.message);
+    say(`${tr('Load failed.')} ${err.message}`);
   } finally {
     loading = false;
   }
@@ -1394,7 +1667,7 @@ let undoStack = [], turn = 0, talkedAbout = null;      // everything from one re
 function snapshot() {
   if (undoStack.at(-1)?.turn === turn && undoStack.at(-1).model === current) return;
   undoStack.push({
-    turn, model: current, posed: null,   // the placement, kept only when Claude changes it
+    turn, model: current, real: current.real, posed: null,   // the placement, kept only when Claude changes it
     parts: current.parts.map((p) => ({
       home: p.home.clone(), size: p.size, scale: p.mesh.scale.clone(), visible: p.mesh.visible, material: p.mesh.material,
     })),
@@ -1413,19 +1686,20 @@ const lookOf = (material) => {
 };
 /** The model on the desk, assembled, as plain shapes in centimetres around its centre. */
 function flatten() {
-  applyExplode(0);
+  poseParts(0);
   holder.updateWorldMatrix(true, true);
   const toRoot = holder.matrixWorld.clone().invert().premultiply(new THREE.Matrix4().makeScale(100, 100, 100)), matrix = new THREE.Matrix4();
   const list = [];
-  current.parts.forEach(({ mesh, ref }, index) => {
+  current.parts.forEach(({ mesh, ref, motion: moves }, index) => {
     if (!mesh.isMesh) return;
     const textured = Object.values([mesh.material].flat()[0]).some((v) => v?.isTexture);
     list.push({
       ...bake(THREE, mesh, matrix.multiplyMatrices(toRoot, mesh.matrixWorld)), name: mesh.name || 'part ' + index, visible: mesh.visible,
+      motion: moves?.map((m) => ({ ...m, amount: m.kind === 'slide' ? m.amount * matrix.getMaxScaleOnAxis() : m.amount, axis: m.axis.toArray(), at: m.at.clone().applyMatrix4(matrix).toArray() })) ?? null,
       look: lookOf(mesh.material), ref: ref ?? (textured ? { file: current.file, index } : null), index3d: index,
     });
   });
-  applyExplode(explodeNow);
+  poseParts(explodeNow);
   return list;
 }
 /** `materials` holds the material to reuse for some parts, such as textured ones. */
@@ -1445,7 +1719,12 @@ function assemble(record, materials) {
     group.add(mesh);
   });
   const model = prepare(group, record.file, record.name, record.keepPlace);
-  record.parts.forEach((p, i) => { model.parts[i].ref = p.ref; });
+  record.parts.forEach((p, i) => {
+    model.parts[i].ref = p.ref;
+    if (p.motion) model.parts[i].motion = p.motion.map((m) => ({ ...m, axis: new THREE.Vector3(...m.axis).normalize(), at: new THREE.Vector3(...m.at) }));
+    model.moves ||= !!p.motion;
+  });
+  model.real = record.real ?? null;
   model.build = { secret: record.secret };
   return model;
 }
@@ -1453,7 +1732,7 @@ function assemble(record, materials) {
 function keepBuild() {
   if (!current?.build || current.build.secret) return;
   const parts = flatten().map(({ index3d, ...p }) => p);
-  keepRecord({ file: current.file, name: current.name, keepPlace: true, time: Date.now(), parts });
+  keepRecord({ file: current.file, name: current.name, keepPlace: true, time: Date.now(), real: current.real, parts });
 }
 function keepRecord(record) {
   savedBuilds.forgetGone(record.file);
@@ -1523,16 +1802,19 @@ async function fetchBuild(file, time) {
   const model = assemble(record, reuseMaterials(record, models)), old = models.find((m) => m.file === file);
   await savedBuilds.put(record);
   savedBuilds.forgetGone(file);
-  const shown = current;
+  const shown = current, slot = old && slotOf(old);
   if (old) { dropUndo(old); models.splice(models.indexOf(old), 1, model); } else models.unshift(model);
   listModels();
-  if (shown === old) show(models.indexOf(model));
-  else relist(shown);
+  if (shown === old) { show(models.indexOf(model)); return; }
+  if (slot) { enter(slot); put(model); enter(selected); }
+  relist(shown);
 }
 function dropBuild(file) {
-  const old = models.find((m) => m.file === file), shown = current;
+  const old = models.find((m) => m.file === file), slot = old && slotOf(old);
   if (!old || models.length < 2) return;
   dropUndo(old);
+  if (slot && slots.length > 1) removeSlot(slot);
+  const shown = current;
   models.splice(models.indexOf(old), 1);
   listModels();
   if (shown === old) show(0);
@@ -1571,19 +1853,32 @@ function swapModels(remove, add, showing) {
   if (at >= 0) models.splice(at, 1, ...(add ? [add] : []));
   else if (add) models.unshift(add);
   listModels();
-  show(Math.max(0, models.indexOf(showing)));
+  const slot = remove && slotOf(remove);
+  if (slot && add && !slotOf(add)) { select(slot); show(models.indexOf(add)); }
+  else if (slot && slots.length > 1) removeSlot(slot);
+  if (current !== showing || !current) show(Math.max(0, models.indexOf(showing)));
   if (remove?.build && remove.file !== add?.file) forgetBuild(remove);
   // A deletion was undone.
   if (add?.build?.kept) { add.build.kept.then((record) => { if (record && models.includes(add)) keepRecord({ ...record, time: Date.now() }); }); add.build.kept = null; }
 }
-async function buildModel({ name, code, change = false }, signal) {
+/** The same shape in other units. */
+function inUnits(part, k) {
+  if (k === 1) return part;
+  return {
+    ...part, position: part.position.map((n) => n * k),
+    motion: part.motion?.map((m) => ({ ...m, amount: m.kind === 'slide' ? m.amount * k : m.amount, at: m.at.map((n) => n * k) })) ?? null,
+  };
+}
+async function buildModel({ name, code, change = false, add = false, true_size: exact = false }, signal) {
   if (typeof code !== 'string' || !code.trim()) throw new Error('code must be the modelling code.');
   if (change && current !== talkedAbout) throw new Error('The user switched models. The desk now has:\n' + describeDesk());
-  const base = change ? current : null, before = change ? flatten() : [];
+  if (change) add = false;
+  if (add && slots.length >= MAX_SLOTS) throw new Error('The board is full. Ask which model to take off, or replace one.');
+  const base = change ? current : null, before = change ? flatten() : [], unit = base?.real ?? 1;      // code uses true centimetres
   stage = 'Building…';
   showWork();
   let made;
-  try { made = await build(code, before.map(({ ref, index3d, ...p }) => p)); } finally { stage = 'Thinking…'; showWork(); }
+  try { made = await build(code, before.map(({ ref, index3d, ...p }) => inUnits(p, unit))); } finally { stage = 'Thinking…'; showWork(); }
   if (signal?.aborted) throw new Error('The user stopped this request.');
   if (loading || (base && base !== current)) throw new Error('The user switched models, so nothing was changed. The desk now has:\n' + describeDesk());
   const replaced = base?.build ? base : null, shown = current;
@@ -1593,32 +1888,64 @@ async function buildModel({ name, code, change = false }, signal) {
   const model = assemble({
     file: replaced?.file ?? 'build/' + crypto.randomUUID(), name: title, keepPlace: change,
     secret: !!base && (base.build?.secret || base.file.startsWith('locked/')),
-    parts: made.map((p, i) => ({ ...p, ref: kept[i]?.ref ?? null })),
+    parts: made.map((p, i) => ({ ...inUnits(p, 1 / unit), ref: kept[i]?.ref ?? null })), real: base?.real,
   }, kept.map((k) => (k ? base.parts[k.index3d].mesh.material : null)));
+  if (!change) model.real = 0.01 / model.pivot.scale.x;
   undoStack.push({ turn, model, swap: { remove: model, add: replaced, showing: shown } });
+  if (add) addSlot();
   swapModels(replaced, model, model);
   keepBuild();
+  if (exact && canTrueSize()) targetScale = model.real;
+  else if (!change) targetScale = 1;
   holder.scale.setScalar(targetScale * (change ? 0.85 : 0.05));
   if (body.mode !== 'held' && body.mode !== 'float') body.rest(true);      // it grows into place
   reveal.value = 1;
-  return 'Built. The desk now has:\n' + describeDesk();
+  return `Built.${exact && !canTrueSize() ? ' Its true size cannot be shown here, so it was scaled to fit.' : ''} The desk now has:\n` + describeDesk();
 }
 function deleteModel({ name }) {
   const model = models.find((m) => m.name.toLowerCase() === String(name).toLowerCase());
   if (!model) throw new Error('No such model. Available: ' + models.map((m) => m.name).join(', '));
   if (!model.build) throw new Error('Only models built here can be deleted.');
-  const shown = current, next = model === current ? models.find((m) => m !== model) : current;
+  const shown = current, onBoard = slots.findLast((s) => s !== active)?.current;
+  const next = model === current ? onBoard ?? models.find((m) => m !== model) : current;
   undoStack.push({ turn, model: null, swap: { remove: null, add: model, showing: shown } });
   swapModels(model, null, next);
   return 'Deleted. The desk now has:\n' + describeDesk();
+}
+const hasDrawing = () => { for (let i = 0; i < art.count; i++) if (lineLooks.array[i * 2 + 1] > 0) return true; return false; };
+/** The whiteboard as a picture for Claude. Only made when Claude asks for it. */
+function lookAtWhiteboard() {
+  if (!hasDrawing()) throw new Error('The whiteboard is empty.');
+  const canvas = document.createElement('canvas'), k = 800;      // pixels per metre
+  canvas.width = WALL_W * k;
+  canvas.height = WALL_H * k;
+  const ctx = canvas.getContext('2d'), ends = lineEnds.array, looks = lineLooks.array;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < art.count; i++) {
+    if (looks[i * 2 + 1] <= 0) continue;
+    ctx.strokeStyle = '#' + INKS[looks[i * 2]].toString(16).padStart(6, '0');
+    ctx.lineWidth = looks[i * 2 + 1] * k;
+    ctx.beginPath();
+    ctx.moveTo((ends[i * 4] + WALL_W / 2) * k, (WALL_H / 2 - ends[i * 4 + 1]) * k);
+    ctx.lineTo((ends[i * 4 + 2] + WALL_W / 2) * k + 0.01, (WALL_H / 2 - ends[i * 4 + 3]) * k);
+    ctx.stroke();
+  }
+  return { image: canvas.toDataURL('image/png').split(',')[1] };
 }
 const _box = new THREE.Box3(), _size = new THREE.Vector3(), _toDesk = new THREE.Matrix4();
 function describeDesk() {
   talkedAbout = current;
   if (!current) return 'No model is loaded.';
   desk.updateWorldMatrix(true, false);
+  const { x: w, y: h, z: d } = modelSize();
+  // It may still be growing: describe it at the size it will have.
+  const shownAt = holder.scale.x;
+  holder.scale.setScalar(targetScale);
   holder.updateWorldMatrix(true, true);
-  const inverse = desk.matrixWorld.clone().invert(), cm = (v) => Math.round(v * 100);
+  holder.scale.setScalar(shownAt);
+  const inverse = desk.matrixWorld.clone().invert(), cm = (v) => Math.round(v * 1000) / 10;
   const rows = current.parts.slice(0, 250).map(({ mesh, size }, id) => {
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
     _box.copy(mesh.geometry.boundingBox).applyMatrix4(_toDesk.multiplyMatrices(inverse, mesh.matrixWorld));
@@ -1626,7 +1953,16 @@ function describeDesk() {
     return JSON.stringify([id, (mesh.name || 'unnamed').slice(0, 50), color ? '#' + color.getHexString() : null,
       [cm(c.x), cm(c.y), cm(c.z)], [cm(d.x), cm(d.y), cm(d.z)], size, mesh.visible]);
   });
-  return `Model shown: ${JSON.stringify(current.name)}
+  const others = slots.filter((s) => s !== active && s.current).map((s) => {
+    const p = desk.worldToLocal(s.targetPos.clone());
+    return `${JSON.stringify(s.current.name)} at [${[cm(p.x), cm(p.y), cm(p.z)]}]`;
+  });
+  const real = current.real, tidy = (n) => +n.toPrecision(3), moving = current.parts.flatMap((p, id) => (p.motion ? [id] : []));
+  return `Selected model: ${JSON.stringify(current.name)}
+Also on the board, as name at [right, up, toward] in cm: ${others.join('; ') || 'nothing'}
+True size: ${real ? `${tidy(w * real * 100)} x ${tidy(h * real * 100)} x ${tidy(d * real * 100)} cm (width, height, depth). One cm seen on the desk is now ${tidy(real / targetScale)} true cm` : 'unknown; code for a change uses the cm of the normal desk size'}
+Moving parts: ${moving.length ? moving.join(', ') + (motion ? '' : ' (stopped by the user)') : 'none'}
+Whiteboard: ${hasDrawing() ? 'has a drawing' : 'empty'}
 Models available: ${JSON.stringify(models.map((m) => m.name))}
 Model size: ${+targetScale.toFixed(2)}, exploded: ${+explodeTarget.toFixed(2)}, gravity: ${gravity ? 'on' : 'off'}
 Parts as [id, name, colour, [right, up, toward] centre in cm, [width, height, depth] in cm, size, visible]:
@@ -1701,22 +2037,51 @@ function editParts({ edits }) {
       }
     }
   }
-  applyExplode(explodeNow);
+  poseParts(explodeNow);
   measureModel(true);
   keepBuild();
   return 'Done.';
 }
-function editModel({ model, size, move, explode, recenter, gravity: falls, ruler: measuring }) {
+function editModel({ model, add, remove, size, true_size: exact, real_size: measured, motion: moving, move, explode, recenter, gravity: falls, ruler: measuring }) {
   const index = model === undefined ? -1 : models.findIndex((m) => m.name.toLowerCase() === String(model).toLowerCase());
   if (model !== undefined && index < 0) throw new Error('No such model. Available: ' + models.map((m) => m.name).join(', '));
+  const off = remove === undefined ? null : slots.find((s) => (s === active ? current : s.current)?.name.toLowerCase() === String(remove).toLowerCase());
+  if (off === undefined) throw new Error('That model is not on the board.');
+  if (off && slots.length < 2) throw new Error('One model always stays on the board. Show another one instead.');
+  const extra = add === true && index >= 0 && !slotOf(models[index]);
+  if (add === true && index < 0) throw new Error('add needs the name of a model.');
+  if (extra && slots.length - (off ? 1 : 0) >= MAX_SLOTS) throw new Error('The board is full.');
+  const length = measured ? number(measured.cm, 0.1, 100000, 'cm') : null;
   const scale = size === undefined ? null : number(size, SCALE_MIN, SCALE_MAX, 'size');
   const amount = explode === undefined ? null : number(explode, 0, 1, 'explode');
   const by = move ? worldMove(move) : null;
+  if (off) {
+    const taken = off === active ? { current, targetScale } : off;
+    undoStack.push({ turn, model: null, on: { model: taken.current, scale: taken.targetScale, pos: off.targetPos.clone(), quat: off.targetQuat.clone() } });
+    removeSlot(off);
+  }
+  if (extra) {
+    undoStack.push({ turn, model: null, off: models[index] });
+    addSlot();
+    show(index);
+  }
   snapshot();
   undoStack.at(-1).posed ??= { scale: targetScale, explode: explodeTarget, pos: targetPos.clone(), quat: targetQuat.clone(), board: boardY, gravity, floating: body.mode === 'float' };
-  if (index >= 0 && models[index] !== current) show(index);
+  if (index >= 0 && models[index] !== current) { show(index); snapshot(); }
   if (recenter) goHome();
+  if (length) {
+    const { x, y, z } = modelSize(), across = { width: x, height: y, depth: z }[measured.of] ?? Math.max(x, y, z);
+    if (!(across > 0)) throw new Error('It has no size that way.');
+    current.real = length / 100 / across;
+    keepBuild();
+  }
+  let note = '';
+  if ((exact || length) && exact !== false) {
+    if (canTrueSize()) targetScale = current.real;
+    else note = current.real ? ' Its true size cannot be shown here, so its size on the desk stayed the same.' : ' Its true size is unknown: ask the user for a measurement and use real_size.';
+  } else if (exact === false) targetScale = 1;
   if (scale) targetScale = scale;
+  if (typeof moving === 'boolean') setMotion(moving);
   if (typeof measuring === 'boolean') setRuler(measuring);
   if (typeof falls === 'boolean') setGravity(falls);
   if (by && !gravity && (body.mode === 'float' || by.y > 0)) {
@@ -1734,14 +2099,25 @@ function editModel({ model, size, move, explode, recenter, gravity: falls, ruler
     board.localToWorld(targetPos);
   }
   if (amount !== null) setExplode(amount);
-  return index >= 0 ? 'Done. The desk now has:\n' + describeDesk() : 'Done.';
+  return index >= 0 || off || length ? `Done.${note} The desk now has:\n` + describeDesk() : 'Done.' + note;
 }
 function undoEdits({ all }) {
-  undoStack = undoStack.filter((s) => s.swap || models.includes(s.model));
+  undoStack = undoStack.filter((s) => s.swap || s.off || s.on || models.includes(s.model));
   if (!undoStack.length) return 'There is nothing to undo.';
   const steps = all ? undoStack.splice(0).reverse() : undoStack.splice(undoStack.findIndex((s) => s.turn === undoStack.at(-1).turn)).reverse();
   for (const s of steps) {
+    if (s.off) { const slot = slotOf(s.off); if (slot) removeSlot(slot); continue; }
+    if (s.on) {
+      if (slotOf(s.on.model) || !models.includes(s.on.model) || slots.length >= MAX_SLOTS) continue;
+      addSlot();
+      show(models.indexOf(s.on.model));
+      targetPos.copy(s.on.pos);
+      targetQuat.copy(s.on.quat);
+      targetScale = s.on.scale;
+      continue;
+    }
     if (s.swap) { swapModels(s.swap.remove, s.swap.add, s.swap.showing); keepBuild(); continue; }
+    s.model.real = s.real;
     s.parts.forEach((old, i) => {
       const p = s.model.parts[i];
       p.home.copy(old.home);
@@ -1752,9 +2128,9 @@ function undoEdits({ all }) {
     });
   }
   const first = steps.at(-1);
-  if (!first.swap && first.model !== current) show(models.indexOf(first.model));
-  const placed = steps.findLast((s) => s.posed)?.posed;
-  if (placed) {
+  if (first.parts && first.model !== current) show(models.indexOf(first.model));
+  const step = steps.findLast((s) => s.posed), placed = step?.posed;
+  if (placed && step.model === current) {
     targetScale = placed.scale;
     targetPos.copy(placed.pos);
     targetQuat.copy(placed.quat);
@@ -1764,7 +2140,7 @@ function undoEdits({ all }) {
     setGravity(placed.gravity);
     if (body.mode !== 'held') { if (placed.floating) body.float(); else body.rest(); }
   }
-  applyExplode(explodeNow);
+  poseParts(explodeNow);
   for (const s of steps) if (s.model) s.model.outline = null;
   if (current) measureModel();
   keepBuild();
@@ -1812,7 +2188,6 @@ const fists = {
 const two = { active: false, distance: 0, scale: 1, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
 const turning = { active: false, angle: 0, mid: new THREE.Vector3() };      // both hands on the board
 const wallTurn = { active: false, angle: 0, mid: new THREE.Vector3() };     // both hands on the whiteboard
-const throwing = new THREE.Vector3(), lastPos = new THREE.Vector3();
 
 const LIFT_REACH = 0.06;         // how near a bar a pinch takes it (m)
 function nearLift(h) {
@@ -1824,6 +2199,7 @@ function nearLift(h) {
 }
 /** Decides who moves the model: a hand, or gravity once it is let go. */
 function updateBody(dt) {
+  const { throwing, lastPos } = active;
   desk.updateMatrixWorld();
   board.getWorldPosition(_mid);
   floor.x = _mid.x; floor.y = _mid.y; floor.z = _mid.z;
@@ -1831,7 +2207,7 @@ function updateBody(dt) {
   floor.homeX = _v.x; floor.homeZ = _v.z; floor.homeYaw = desk.rotation.y;
   const yaw = desk.rotation.y + board.rotation.y;
   floor.cos = Math.cos(yaw); floor.sin = Math.sin(yaw);
-  const held = hands[0].grabbing || hands[1].grabbing || two.active;
+  const held = active === selected && (hands[0].grabbing || hands[1].grabbing || two.active);
   if (held) {
     if (body.mode !== 'held') { body.hold(); throwing.set(0, 0, 0); }
     else if (dt > 0) throwing.lerp(_v.copy(holder.position).sub(lastPos).divideScalar(dt), 1 - Math.exp(-25 * dt));
@@ -1921,6 +2297,7 @@ function updateFists(dt) {
     // A hand that was already holding something goes on holding it, even with its fingers curled.
     if (ruler.on || a.drag || b.drag || a.pinched > 0.4 || b.pinched > 0.4) fists.wait = true;
     else if (tracked && !both) fists.wait = false;
+    if (both && !fists.wait && !fists.time) pickModel(_mid.addVectors(a.palm, b.palm).multiplyScalar(0.5), 0.2);
     let start = both && !fists.wait && !!current && !a.sliding && !b.sliding;
     if (start) {
       const reach = THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x;
@@ -2115,8 +2492,8 @@ setInterval(() => {
   if (text !== guide.text) { guide.text = text; guide.redraw(lines); }
 }, 60);
 setInterval(() => rulers.forEach((one, i) => {
-  // Files keep their real size in metres. Models built here only have their size on the desk.
-  const real = current && !current.build && !current.file.endsWith('.js') ? one.length / (current.pivot.scale.x * holder.scale.x) : 0;
+  // How long that is on the real thing, when it isn't shown at its true size.
+  const real = current?.real && Math.abs(current.real / holder.scale.x - 1) > 0.005 ? one.length * current.real / holder.scale.x : 0;
   const lines = [`${i + 1} · ${lengthText(one.length)}`, real ? `Real: ${lengthText(real)}` : ''], text = lines.join();
   if (text !== one.text) { one.text = text; one.label.redraw(lines); }
 }), 100);
@@ -2223,6 +2600,19 @@ function nearModel(h, margin = GRAB_MARGIN) {
   return h.pos.distanceTo(holder.position) < r + margin;
 }
 
+/** Selects the model nearest to a point, if one is within reach and no hand is busy with another. */
+function pickModel(point, margin) {
+  if (slots.length < 2 || hands[0].grabbing || hands[1].grabbing || two.active || fists.active) return;
+  let best = margin, found = null;
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i], own = slot === active, model = own ? current : slot.current;
+    if (!model) continue;
+    const far = point.distanceTo(slot.holder.position) - THREE.MathUtils.lerp(MODEL_RADIUS, model.explodedRadius, own ? explodeNow : slot.explodeNow) * slot.holder.scale.x;
+    if (far < best) { best = far; found = slot; }
+  }
+  if (found) select(found);
+}
+
 function startGrab(h) {
   h.grabbing = true;
   _q.copy(h.quat).invert();
@@ -2255,6 +2645,12 @@ function updateGestures(dt) {
     return;
   }
 
+  if (slots.length > 1) {
+    const freshA = a.pinching && !hadA && !a.drag, freshB = b.pinching && !hadB && !b.drag;
+    if ((freshA && b.pinching && !b.drag) || (freshB && a.pinching && !a.drag)) pickModel(_mid.addVectors(a.pos, b.pos).multiplyScalar(0.5), TWO_HAND_MARGIN);
+    else if (freshA) pickModel(a.pos, GRAB_MARGIN);
+    else if (freshB) pickModel(b.pos, GRAB_MARGIN);
+  }
   // A relaxed hand can look like a pinch, so both must have closed near the model.
   if (a.pinching && !hadA) a.near = nearModel(a, TWO_HAND_MARGIN);
   if (b.pinching && !hadB) b.near = nearModel(b, TWO_HAND_MARGIN);
@@ -2273,7 +2669,7 @@ function updateGestures(dt) {
       targetQuat.copy(holder.quaternion);
     }
     // Past a limit the starting distance follows the hands, so turning back responds at once.
-    targetScale = THREE.MathUtils.clamp(two.scale * distance / two.distance, SCALE_MIN, SCALE_MAX);
+    targetScale = THREE.MathUtils.clamp(two.scale * distance / two.distance, Math.min(SCALE_MIN, two.scale), Math.max(SCALE_MAX, two.scale));
     two.distance = two.scale * distance / targetScale;
     // Scale about the model's own centre, and move it only when both hands move.
     targetPos.copy(two.pos).sub(two.mid).add(_mid);
@@ -2336,10 +2732,13 @@ function updateLayout(a, b, startA, startB, dt) {
   board.position.x = _v.x;
   board.position.z = _v.z;
   board.rotation.y += turn;
-  swing(targetPos);
-  swing(holder.position);
-  targetQuat.premultiply(_q);
-  holder.quaternion.premultiply(_q);
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    swing(slot.targetPos);
+    swing(slot.holder.position);
+    slot.targetQuat.premultiply(_q);
+    slot.holder.quaternion.premultiply(_q);
+  }
   turning.mid.add(_mid);
 }
 /** Turns a point by _q about the hands and moves it along with them by _mid. */
@@ -2407,8 +2806,7 @@ function updateDrag(h, mayStart, dt) {
   if (h.drag === board) {
     _v.copy(h.pos).add(h.dragAt).sub(desk.position).multiplyScalar(1 - Math.exp(-18 * dt));
     desk.position.add(_v);
-    targetPos.add(_v);
-    holder.position.add(_v);
+    for (let i = 0; i < slots.length; i++) { slots[i].targetPos.add(_v); slots[i].holder.position.add(_v); }
   } else if (h.drag === panel) {
     // The panel turns to face you, and the pinched point stays in your fingers.
     panel.getWorldQuaternion(_q);
@@ -2508,9 +2906,7 @@ const fixed = {
   desk: fixedPlace('hologram-desk-anchor', desk, () => {
     dropAll();
     placeLifts(true);
-    goHome();
-    holder.position.copy(targetPos);
-    holder.quaternion.copy(targetQuat);
+    allHome(true);
   }),
   wall: fixedPlace('hologram-desk-whiteboard-anchor', wall, () => { liftPens(); art.placed = true; }),
 };
@@ -2529,7 +2925,7 @@ async function saveFixed(frame) {
   let text = both ? ['Both boards fixed here', 'They will be here next time'] : ['Board fixed here', 'It will be in this place next time'];
   if (!kept || !keptWall) {
     const what = !both ? 'the board' : kept ? 'the whiteboard' : keptWall ? 'the desk' : 'the boards';
-    text = [`Could not fix ${what}`, 'Next time it starts next to you'];
+    text = ['Could not fix ' + what, 'Next time it starts next to you'];
   }
   say(text[0], text);
   setTimeout(describe, 3000);
@@ -2562,10 +2958,30 @@ function placeDesk(frame) {
   placeWall(p.x, p.y, p.z, desk.rotation.y);
   dropAll();
   placeLifts(true);
-  goHome();
+  allHome();
 }
 
 /* -------------------------------------------------------------- frame loop */
+let motionTime = 0, motionSpeed = 1;      // (s), and 0 to 1
+/** One model for one frame: gravity, size, explosion and moving parts. */
+function updateSlot(now, dt, ease) {
+  if (updateBody(dt)) {          // gravity: shown exactly where it is
+    holder.position.copy(targetPos);
+    holder.quaternion.copy(targetQuat);
+  } else {
+    holder.position.lerp(targetPos, ease);
+    holder.quaternion.slerp(targetQuat, ease);
+  }
+  holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x, targetScale, reveal.value > 0 && active === selected ? 1 - Math.exp(-7 * dt) : ease));
+  if (!current) return;
+  if (explodeNow !== explodeTarget) {
+    explodeNow = THREE.MathUtils.lerp(explodeNow, explodeTarget, 1 - Math.exp((fists.active ? -14 : -8) * dt));
+    if (Math.abs(explodeNow - explodeTarget) < 0.0005) explodeNow = explodeTarget;
+    poseParts(explodeNow);
+  }
+  if (current.moves) moveParts(motionTime);
+  if (current.update) current.update(now / 1000, dt);
+}
 const HOVER = 0xffffff, IDLE = 0xdcdcdf, RESTING = 0x77777b;
 let last = 0;
 
@@ -2587,7 +3003,7 @@ renderer.setAnimationLoop((now, frame) => {
     if (fixed.wall.wait > 0) { fixed.wall.wait -= dt; fixed.wall.find(frame); }
     updateGestures(dt);
   } else {
-    if (placePending) { placePending = false; goHome(); }
+    if (placePending) { placePending = false; allHome(); }
     orbit.update();
   }
   for (let i = 0; i < buttons.length; i++) {
@@ -2610,14 +3026,10 @@ renderer.setAnimationLoop((now, frame) => {
   panel.position.lerp(panelPos, ease);
   panel.quaternion.slerp(panelQuat, ease);
   grabBar.material.color.setHex(hands[0].drag === panel || hands[1].drag === panel ? 0x5fe3ff : 0xffffff);
-  if (updateBody(dt)) {          // gravity: shown exactly where it is
-    holder.position.copy(targetPos);
-    holder.quaternion.copy(targetQuat);
-  } else {
-    holder.position.lerp(targetPos, ease);
-    holder.quaternion.slerp(targetQuat, ease);
-  }
-  holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x, targetScale, reveal.value > 0 ? 1 - Math.exp(-7 * dt) : ease));
+  motionSpeed += ((motion ? 1 : 0) - motionSpeed) * (1 - Math.exp(-5 * dt));
+  motionTime += dt * motionSpeed;
+  for (let i = 0; i < slots.length; i++) { enter(slots[i]); updateSlot(now, dt, ease); }
+  enter(selected);
 
   const { shade, landing } = grid.material.uniforms, reach = MODEL_RADIUS * holder.scale.x;
   landing.value = Math.max(0, landing.value - dt / 0.6);
@@ -2626,14 +3038,6 @@ renderer.setAnimationLoop((now, frame) => {
   beam.position.z = _v.z;
   shade.value.set(_v.x, -_v.z, reach, current && _v.y > 0 ? 1 - THREE.MathUtils.clamp((_v.y - reach) / 0.3, 0, 1) : 0);
 
-  if (current) {
-    if (explodeNow !== explodeTarget) {
-      explodeNow = THREE.MathUtils.lerp(explodeNow, explodeTarget, 1 - Math.exp((fists.active ? -14 : -8) * dt));
-      if (Math.abs(explodeNow - explodeTarget) < 0.0005) explodeNow = explodeTarget;
-      applyExplode(explodeNow);
-    }
-    if (current.update) current.update(now / 1000, dt);
-  }
   knob.position.x = (explodeNow * 2 - 1) * TRACK_HALF;
   fill.scale.x = Math.max(explodeNow * TRACK_HALF * 2, 0.0001);
   fill.position.x = (explodeNow - 1) * TRACK_HALF;
@@ -2658,12 +3062,12 @@ async function detectXR() {
   const ar = await navigator.xr?.isSessionSupported('immersive-ar').catch(() => false);
   // On a Quest the button stays usable regardless, so a real error can be shown.
   ui.enter.disabled = !ar && !onQuest;
-  ui.enter.textContent = ar || onQuest ? 'Enter MR Desk' : 'Needs a Quest headset';
-  ui.hint.textContent = ar || onQuest
+  ui.enter.textContent = tr(ar || onQuest ? 'Enter MR Desk' : 'Needs a Quest headset');
+  ui.hint.textContent = tr(ar || onQuest
     ? 'Your 3D models, floating over your real desk.'
-    : 'Open this page in the Quest browser to see your models over your real desk. Here you can drag to look around.';
+    : 'Open this page in the Quest browser to see your models over your real desk. Here you can drag to look around.');
   if (!ar && !onQuest && navigator.xr && await navigator.xr.isSessionSupported('immersive-vr').catch(() => false)) {
-    ui.hint.textContent = 'This browser cannot show your room. Use the Browser app inside the headset, not a PC link.';
+    ui.hint.textContent = tr('This browser cannot show your room. Use the Browser app inside the headset, not a PC link.');
   }
 }
 
@@ -2693,7 +3097,7 @@ async function enterXR() {
     console.error(err);
     session?.end().catch(() => {});
     scene.background = PREVIEW_BG;
-    ui.hint.textContent = 'Could not show your room. ' + err.message;
+    ui.hint.textContent = `${tr('Could not show your room.')} ${tr(err.message)}`;
     ui.enter.disabled = false;
   }
 }
@@ -2713,7 +3117,7 @@ function leaveXR() {
     art.placed = false;
     placeWall(0, 1.5, 0, 0);
     dropAll();
-    goHome();
+    allHome();
     for (const h of hands) { h.pinching = h.trigger = false; h.cursor.visible = false; }
     camera.position.copy(saved.pos);
     camera.quaternion.copy(saved.quat);
@@ -2734,6 +3138,8 @@ ui.holo.addEventListener('change', () => setHologram(ui.holo.checked));
 $('height').addEventListener('input', () => { setBoard(BOARD_Y + $('height').valueAsNumber / 100); saveBoard(); });
 $('reset').addEventListener('click', resetModel);
 $('reload').addEventListener('click', loadAll);
+$('stl').addEventListener('click', exportButton);
+$('truesize').addEventListener('click', () => setTrueSize(!atTrueSize()));
 
 /* ---------------------------------------------------------- talk to Claude */
 const TALK_LABEL = { idle: 'Talk', connecting: 'Wait…', listening: 'Send', thinking: 'Stop', speaking: 'Talk' };
@@ -2753,7 +3159,7 @@ if (bridge) {
 }
 const talk = createTalk({
   bridge,
-  desk: { state: describeDesk, beginTurn: () => { turn++; }, build: buildModel, delete_model: deleteModel, edit_parts: editParts, edit_model: editModel, undo: undoEdits },
+  desk: { state: describeDesk, beginTurn: () => { turn++; }, build: buildModel, delete_model: deleteModel, edit_parts: editParts, edit_model: editModel, look_at_whiteboard: lookAtWhiteboard, export_stl: exportStl, undo: undoEdits },
   onChange: showTalk, onConnect: () => matchBuilds(),
 });
 let shownCaption = null;
@@ -2800,7 +3206,9 @@ function endWork() {
   workFrom = 0;
   working = false;
 }
+let lastUsage = null;
 function showTalk({ state, caption, connected, usage }) {
+  lastUsage = usage;
   showUsage(usage);
   $('wake').checked = talk.wake;
   $('wake-note').hidden = talk.hears;
@@ -2814,7 +3222,7 @@ function showTalk({ state, caption, connected, usage }) {
   $('reply').hidden = !caption;
   $('connect').hidden = connected;
   $('chat').hidden = !connected;
-  $('talk').textContent = state === 'idle' ? 'Talk' : state === 'listening' ? 'Send now' : state === 'speaking' ? 'Talk' : 'Stop';
+  $('talk').textContent = tr(state === 'listening' ? 'Send now' : state === 'idle' || state === 'speaking' ? 'Talk' : 'Stop');
 }
 async function checkMicrophone() {
   const status = await navigator.permissions?.query({ name: 'microphone' }).catch(() => null);
@@ -2825,7 +3233,16 @@ $('wake').checked = talk.wake;
 $('wake').addEventListener('change', () => { talk.wake = $('wake').checked; });
 renderer.xr.addEventListener('sessionstart', () => talk.setActive(true));
 renderer.xr.addEventListener('sessionend', () => talk.setActive(false));
-$('language').addEventListener('change', () => { talk.language = $('language').value; });
+$('language').addEventListener('change', () => {
+  talk.language = $('language').value;
+  spanish = talk.language.startsWith('es');
+  translatePage();
+  for (const b of buttons) b.redraw();
+  strip.redraw();
+  detectXR();
+  describe();
+  showTalk({ state: talk.state, caption: talk.caption, connected: talk.connected, usage: lastUsage });
+});
 $('connect').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (talk.state === 'connecting' || !await talk.connect($('key').value, $('remember').checked)) return;
@@ -2874,11 +3291,17 @@ addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, turning, fixed, wall, art, pens, lineEnds, lineLooks, ruler, rulers,
+  renderer, scene, camera, desk, panel, board, lifts, hands, buttons, two, fists, turning, fixed, wall, art, pens, lineEnds, lineLooks, ruler, rulers,
+  get body() { return body; }, get holder() { return holder; }, slots, get selected() { return selected; }, tools: { build: buildModel, edit_model: editModel, edit_parts: editParts, undo: undoEdits, look: lookAtWhiteboard, stl: exportStl, delete_model: deleteModel },
+  beginTurn() { turn++; }, get scale() { return targetScale; }, addSlot, removeSlot, show,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll, talk, describeDesk,
 };
 
+translatePage();
+$('talk').textContent = tr('Talk');
+ui.enter.textContent = tr('Checking…');
+ui.status.textContent = tr('Loading…');
 navigator.xr?.addEventListener?.('devicechange', detectXR);
 detectXR();
 loadAll();
