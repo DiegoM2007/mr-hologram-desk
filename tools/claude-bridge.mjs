@@ -42,7 +42,7 @@ You have no callable tools here. Instead, reply with one JSON object and nothing
 
 - "actions" run in order. Use an empty list when nothing should change.
 - Set "more" to true only when you need the results before you can finish, for example the parts of a model you just switched to. You then get a <results> block and reply again in the same format. "say" is only read aloud when "more" is false.
-- look_at_whiteboard gives you its picture together with the <results> block, so always set "more" to true with it.
+- look_at_whiteboard and look_at_sketch give you a picture together with the <results> block, so always set "more" to true with them.
 - If an action fails you get its error in a <results> block. Correct it.
 
 The tools, with the JSON schema of each input:
@@ -333,7 +333,7 @@ async function handle(req, res) {
       if (whisper) startWhisper().catch(() => {});
       return send(200, { ok: true, usage, hears: !!whisper, keeps: !!builds });
     }
-    // The only picture is the whiteboard: a PNG.
+    // The only pictures are the user's own drawings: PNGs.
     const picture = body.image === undefined || (typeof body.image === 'string' && /^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(body.image));
     if (url.pathname !== '/claude/ask' || typeof body.text !== 'string' || !picture) throw Object.assign(new Error('Bad request.'), { status: 400 });
     if (body.fresh && !session?.waiting) endSession();

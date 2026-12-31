@@ -15,7 +15,8 @@ Static WebXR app: the app is `index.html`, talking to Claude is `voice.js`, and
 - Code that Claude writes runs only in the sandboxed worker in `workshop.js`. Never run it in the page or on the PC.
 - Every text the user sees needs its Spanish version in `ES` in `index.html`, or in `SPANISH` in `voice.js`.
 - Several models can be on the board. Each has a slot; `enter(slot)` makes `current`, `holder`, `body` and the rest its own, and must go back to `selected`.
-- The whiteboard's picture is sent only when Claude calls `look_at_whiteboard`.
+- The user's drawings are sent only when Claude calls `look_at_whiteboard` or `look_at_sketch` (3D pencil and rulers). The `<desk>` block only says how much is drawn.
+- Rulers with the same number in `tie` share a corner: move it with `moveCorner`, never one end alone.
 - Test hand gestures with the IWER emulator before pushing. It isn't part of the app.
 
 ## "Sync my models"

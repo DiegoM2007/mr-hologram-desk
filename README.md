@@ -52,8 +52,9 @@ The page and the panel are in Spanish while the speech language is Spanish, and 
 | Pinch with both hands | Scale from 0.2x to 4x, and move |
 | Close both fists around the model | Move them apart to explode, together to assemble. A sign shows how far. Open your hands to leave it there. Not while **Ruler** is on |
 | **Settings**, then **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
-| Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 10. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. They also show the length on the real thing when the model isn't at its true size |
-| Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Pinch within 10 cm of it to paint, like holding a marker, and open your fingers to stop. A ring shows where the line will go. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
+| Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 16. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Bring two ends within 3 cm of each other and they turn green: let go to join them. A joined corner moves as one, and the middle of any ruler moves the whole figure. To take a corner apart, hold it with one hand and pull one ruler out with the other. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. They also show the length on the real thing when the model isn't at its true size |
+| Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Pinch within 13 cm of it to paint, like holding a marker, and open your fingers to stop. A ring shows where the line will go. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
+| Poke **3D pencil** | Pinch in the air to draw lines in 3D. An end near the end of another line or ruler joins it, and a line that ends where it began is closed. The panel shows four colours, **Eraser**, which removes the lines you pass through, and **Clear**, and its **Undo** takes back lines. Models can't be grabbed meanwhile. The sketch is saved in this browser, and hidden while the pencil is off |
 | Slide along **Explode** | Takes the selected model apart, or puts it back together |
 | Poke **Models** | Opens the list. Poke a model to show it instead of the selected one. The lit ones are on the board |
 | **Models**, then **Add** or **Remove** | Then poke a model, to put it beside the others, up to six, or to take it off the board but not out of the list. The last model you took in your hand is the selected one: the panel and Claude work on it |
@@ -75,8 +76,9 @@ Claude can change the colour, size, visibility and position of parts, switch mod
 
 It can also build: "build me a lighthouse on a rock", "add a sailing boat next to it", "cut a round hole in the tank".
 You can have it add a model beside the others, make wheels or propellers turn, or set a measurement: "make it 12 cm long".
-It can also build what you sketch: draw on the whiteboard and say "build what I drew". The drawing is sent to Claude only when it
-looks at it for a request like that.
+It can also build what you sketch: draw on the whiteboard and say "build what I drew". It can also develop
+what you draw in the air with the 3D pencil, or shapes made of joined rulers: "develop what I drew", "make a tent with this shape",
+"add this lid to the mug". A new model gets the size of the drawing. Drawings are sent to Claude only when it looks at them for a request like that.
 Claude writes modelling code, which `workshop.js` runs in a sealed worker with no access to the page, your data or the
 network. Built models are saved in that browser only, and clearing its site data deletes them, unless
 you use your PC (see [Your models on your PC](#your-models-on-your-pc)). Changing one of the models
