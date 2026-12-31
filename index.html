@@ -484,10 +484,15 @@ function drawMic(ctx, x, y, size, color) {
   ctx.beginPath(); ctx.roundRect(x - size * 0.16, y - size * 0.5, size * 0.32, size * 0.58, size * 0.16); ctx.fill();
   ctx.beginPath(); ctx.arc(x, y - size * 0.08, size * 0.31, 0, Math.PI); ctx.moveTo(x, y + size * 0.23); ctx.lineTo(x, y + size * 0.46); ctx.stroke();
 }
-/** kind: '' for a normal button, 'talk' for the Claude button. */
-function addButton(label, x, y, w, h, action, isOn = null, kind = '') {
-  const button = { label, on: false, x, y, w, h, action, isOn, hover: false, flash: 0, lift: 0 };
+/** kind: '' for a normal button, 'talk' for the Claude button, 'ink' for a colour. root: the panel, or the whiteboard. */
+function addButton(label, x, y, w, h, action, isOn = null, kind = '', root = panel) {
+  const button = { root, label, on: false, x, y, w, h, action, isOn, hover: false, flash: 0, lift: 0 };
   const b = canvasPlane(w, h, (ctx, cw, ch) => {
+    if (kind === 'ink') {
+      ctx.beginPath(); ctx.arc(cw / 2, ch / 2, ch * (button.on ? 0.47 : 0.36), 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cw / 2, ch / 2, ch * 0.33, 0, Math.PI * 2); ctx.fillStyle = button.label; ctx.fill();
+      return;
+    }
     const [back, front] = kind === 'talk' ? (button.on ? RECORDING : LIGHT) : button.on ? LIGHT : DARK;
     ctx.beginPath(); ctx.roundRect(2, 2, cw - 4, ch - 4, ch / 2);
     ctx.fillStyle = back; ctx.fill();
@@ -502,14 +507,14 @@ function addButton(label, x, y, w, h, action, isOn = null, kind = '') {
   button.redraw = b.redraw;
   b.redraw();
   b.mesh.position.set(x, y, 0.003);
-  b.mesh.renderOrder = 2;
-  panel.add(b.mesh);
+  b.mesh.renderOrder = root === panel ? 2 : -0.6;
+  root.add(b.mesh);
   buttons.push(button);
   return button;
 }
 const onSlider = (p) => !listOpen && !unlocked && Math.abs(p.y - TRACK_Y) < BTN_H / 2
   && (ruler.on ? Math.abs(p.x - STRIP_X) < STRIP_W / 2 : Math.abs(p.x) < TRACK_HALF + 0.015);
-const hits = (b, p) => b.mesh.visible && (!unlocked || b === lockButton || b === resetButton || b === exitButton) && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
+const hits = (b, p, root = panel) => b.root === root && b.mesh.visible && (!unlocked || b === lockButton || b === resetButton || b === exitButton) && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.y - b.y) < b.h / 2;
 
 /* ------------------------------------------------------------ model state */
 // `holder` is what the hands move; it eases toward the target transform.
@@ -579,7 +584,7 @@ function resetModel() {
   dropAll();
 }
 function describe() {
-  if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch to move it. Two hands turn the board']); return; }
+  if (unlocked) { say('Layout unlocked', ['Layout unlocked', 'Pinch to move it. Two hands turn a board']); return; }
   if (ruler.on) {
     const at = rulers.indexOf(ruler.selected) + 1;
     const title = at ? `Ruler ${at} of ${rulers.length}` : 'Rulers';
@@ -691,9 +696,10 @@ const mainButtons = [
   addButton('Assemble', -INNER + 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(0)),
   addButton('Explode', INNER - 0.05, ROW_Y[1], 0.1, BTN_H, () => setExplode(1)),
   // Without gravity the model stays in the air where you let go of it.
-  addButton('Gravity', -INNER + 0.0665, ROW_Y[2], 0.133, BTN_H, () => setGravity(!gravity), () => gravity),
-  addButton('Ruler', 0, ROW_Y[2], 0.133, BTN_H, () => setRuler(!ruler.on), () => ruler.on),
-  addButton('Hologram', INNER - 0.0665, ROW_Y[2], 0.133, BTN_H, () => setHologram(!hologram), () => hologram),
+  addButton('Gravity', -0.164, ROW_Y[2], 0.1, BTN_H, () => setGravity(!gravity), () => gravity),
+  addButton('Ruler', -0.0547, ROW_Y[2], 0.1, BTN_H, () => setRuler(!ruler.on), () => ruler.on),
+  addButton('Whiteboard', 0.0547, ROW_Y[2], 0.1, BTN_H, () => setWall(!wall.visible), () => wall.visible),
+  addButton('Hologram', 0.164, ROW_Y[2], 0.1, BTN_H, () => setHologram(!hologram), () => hologram),
   addButton('Reset', -0.164, ROW_Y[3], 0.1, BTN_H, () => (unlocked ? resetLayout() : resetModel())),
   addButton('Unlock', -0.0547, ROW_Y[3], 0.1, BTN_H, () => { setUnlocked(!unlocked); if (!unlocked) fixed.save = renderer.xr.isPresenting; }, () => unlocked),
   addButton('Undo', 0.0547, ROW_Y[3], 0.1, BTN_H, () => undoButton()),
@@ -817,6 +823,305 @@ function drawRows() {
   });
 }
 openList(false);
+
+/* A whiteboard to paint on with a fingertip. It stands apart from the desk, always upright, and Unlock moves it too.
+   A drawing is a list of short round-ended lines in buffers made here, so painting creates nothing and uploads little.
+   Erased lines are only hidden, so Undo can show them again. */
+const WALL_W = 1.2, WALL_H = 0.8, WALL_BAR = 0.07, WALL_AWAY = 0.65, WALL_SIDE = THREE.MathUtils.degToRad(65);
+const INKS = [0x1c1c1e, 0xe0202b, 0x1769e0, 0x138a4b], ERASER = INKS.length;
+const LINE = [0.004, 0.011], RUB = [0.02, 0.05];      // how wide thin and thick lines are, and how far the eraser reaches (m)
+const PEN_DOWN = 0.006, PEN_UP = 0.014;               // a fingertip this near the surface starts to paint, and this far stops
+const PEN_THROUGH = 0.12;                             // nothing stops the finger, so it may sink in this far
+const PEN_LIFT = 0.022, PEN_AGAIN = 0.018;            // deep inside, pulling back this much lifts it, and pushing puts it down
+const MAX_LINES = 30000;
+const WALL_ON = 'hologram-desk-whiteboard', DRAWING = 'hologram-desk-drawing';
+const wall = new THREE.Group();
+wall.visible = false;
+scene.add(wall);
+const art = {
+  tool: 0, thick: false, placed: false, count: 0, logged: 0, undos: 0, down: 0, from: MAX_LINES, to: 0, timer: 0,
+  log: new Int32Array(MAX_LINES * 2),                                      // which lines each action showed or hid
+  undoAt: new Int32Array(200), undoCount: new Int32Array(200),             // where each action starts
+};
+const sheet = new THREE.Mesh(new THREE.PlaneGeometry(WALL_W, WALL_H), new THREE.MeshBasicMaterial({ color: 0xfafafa, transparent: true, opacity: 0.93, side: THREE.DoubleSide, toneMapped: false }));
+sheet.renderOrder = -0.8;
+const wallFrame = new THREE.LineLoop(
+  new THREE.BufferGeometry().setFromPoints([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(x * WALL_W / 2, y * WALL_H / 2, 0.001))),
+  new THREE.LineBasicMaterial({ color: 0x9a9ba3, toneMapped: false }),
+);
+const lineGeometry = new THREE.InstancedBufferGeometry();
+lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+lineGeometry.setIndex([0, 1, 2, 0, 2, 3]);
+const lineEnds = new THREE.InstancedBufferAttribute(new Float32Array(MAX_LINES * 4), 4).setUsage(THREE.DynamicDrawUsage);
+const lineLooks = new THREE.InstancedBufferAttribute(new Float32Array(MAX_LINES * 2), 2).setUsage(THREE.DynamicDrawUsage);   // ink, and width (below zero: hidden)
+lineGeometry.setAttribute('ends', lineEnds);
+lineGeometry.setAttribute('look', lineLooks);
+lineGeometry.instanceCount = 0;
+const drawing = new THREE.Mesh(lineGeometry, new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: { inks: { value: INKS.map((hex) => new THREE.Color(hex)) } },
+  vertexShader: `
+    attribute vec4 ends; attribute vec2 look; varying vec2 at; varying vec2 size; varying float ink;
+    void main() {
+      vec2 way = ends.zw - ends.xy; float len = length(way), r = look.y * 0.5, edge = r + 0.002;
+      vec2 along = len > 0.00001 ? way / len : vec2(1.0, 0.0);
+      at = position.xy * vec2(len * 0.5 + edge, edge); size = vec2(len * 0.5, r); ink = look.x;
+      vec2 p = (ends.xy + ends.zw) * 0.5 + along * at.x + vec2(-along.y, along.x) * at.y;
+      gl_Position = look.y > 0.0 ? projectionMatrix * modelViewMatrix * vec4(p, 0.0015, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+    }`,
+  fragmentShader: `
+    uniform vec3 inks[${INKS.length}]; varying vec2 at; varying vec2 size; varying float ink;
+    void main() {
+      float d = length(vec2(max(abs(at.x) - size.x, 0.0), at.y)) - size.y, soft = fwidth(d);
+      float cover = 1.0 - smoothstep(-soft * 0.5, soft * 0.5, d);
+      if (cover < 0.01) discard;
+      gl_FragColor = vec4(inks[int(ink + 0.5)], cover);
+      #include <colorspace_fragment>
+    }`,
+}));
+drawing.frustumCulled = false;
+drawing.renderOrder = -0.7;
+const wallBar = canvasPlane(0.92, WALL_BAR, drawGlass);
+wallBar.redraw();
+wallBar.mesh.position.set(0, -WALL_H / 2 - 0.012 - WALL_BAR / 2, 0);
+wallBar.mesh.renderOrder = -0.7;
+wall.add(sheet, wallFrame, drawing, wallBar.mesh);
+
+const wallY = wallBar.mesh.position.y;
+INKS.forEach((hex, i) => addButton('#' + hex.toString(16).padStart(6, '0'), -0.415 + i * 0.062, wallY, 0.054, 0.054, () => { art.tool = i; }, () => art.tool === i, 'ink', wall));
+addButton('Thick', -0.115, wallY, 0.11, BTN_H, () => { art.thick = !art.thick; }, () => art.thick, '', wall);
+addButton('Eraser', 0.035, wallY, 0.12, BTN_H, () => { art.tool = ERASER; }, () => art.tool === ERASER, '', wall);
+addButton('Undo', 0.245, wallY, 0.11, BTN_H, () => undoPaint(), null, '', wall);
+addButton('Clear', 0.375, wallY, 0.11, BTN_H, () => clearPaint(), null, '', wall);
+
+/* What each finger is doing at the whiteboard. The dot shows where it will paint. */
+const pens = [0, 1].map(() => {
+  const dot = new THREE.Mesh(new THREE.RingGeometry(0.78, 1, 40), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false }));
+  dot.renderOrder = -0.5;
+  dot.position.z = 0.003;
+  dot.visible = false;
+  wall.add(dot);
+  return { dot, down: false, armed: false, prevZ: -1, deep: 0, edge: 0, age: 0, x: 0, y: 0, lastX: 0, lastY: 0, inside: false, at: new THREE.Vector3() };
+});
+const rangeOf = [{ start: 0, count: 0 }, { start: 0, count: 0 }];
+function touchLines(from, to) { art.from = Math.min(art.from, from); art.to = Math.max(art.to, to); }
+/** Once a frame: sends only the lines that changed to the graphics chip. */
+function uploadLines() {
+  if (art.from >= art.to || !wall.visible) return;
+  for (let i = 0; i < 2; i++) {
+    const lines = i ? lineLooks : lineEnds, range = rangeOf[i];
+    range.start = art.from * lines.itemSize;
+    range.count = (art.to - art.from) * lines.itemSize;
+    lines.updateRanges.length = 0;
+    lines.updateRanges.push(range);
+    lines.needsUpdate = true;
+  }
+  lineGeometry.instanceCount = art.count;
+  art.from = MAX_LINES;
+  art.to = 0;
+}
+function beginAction() {
+  if (art.undos === art.undoAt.length) { art.undoAt.copyWithin(0, 1); art.undoCount.copyWithin(0, 1); art.undos--; }
+  art.undoAt[art.undos] = art.logged;
+  art.undoCount[art.undos++] = art.count;
+}
+function endAction() {
+  if (art.undos && art.undoAt[art.undos - 1] === art.logged) { art.undos--; return; }      // nothing happened
+  clearTimeout(art.timer);
+  art.timer = setTimeout(saveDrawing, 1500);
+}
+function undoPaint() {
+  liftPens();
+  if (!art.undos) return;
+  const start = art.undoAt[--art.undos], looks = lineLooks.array;
+  for (let i = art.logged - 1; i >= start; i--) looks[art.log[i] * 2 + 1] *= -1;
+  touchLines(0, Math.max(art.count, 1));
+  art.logged = start;
+  art.count = art.undoCount[art.undos];
+  endAction();
+}
+function clearPaint() {
+  liftPens();
+  beginAction();
+  for (let i = 0; i < art.count; i++) if (lineLooks.array[i * 2 + 1] > 0) hideLine(i);
+  endAction();
+}
+function hideLine(i) {
+  lineLooks.array[i * 2 + 1] *= -1;
+  art.log[art.logged++] = i;
+  touchLines(i, i + 1);
+}
+/** Forgets hidden lines to make room. Nothing before this can be undone. */
+function packLines() {
+  let n = 0;
+  for (let i = 0; i < art.count; i++) {
+    if (lineLooks.array[i * 2 + 1] <= 0) continue;
+    if (n < i) { lineEnds.array.copyWithin(n * 4, i * 4, i * 4 + 4); lineLooks.array.copyWithin(n * 2, i * 2, i * 2 + 2); }
+    n++;
+  }
+  touchLines(0, Math.max(art.count, 1));
+  art.count = n;
+  art.logged = art.undos = 0;
+}
+/** Paints from one point to another, in pieces short enough for the eraser. */
+function addLine(x0, y0, x1, y1) {
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.008)), first = art.count;
+  for (let i = 0; i < n && art.count < MAX_LINES; i++) {
+    const at = art.count++, e = at * 4;
+    lineEnds.array[e] = x0 + (x1 - x0) * i / n;
+    lineEnds.array[e + 1] = y0 + (y1 - y0) * i / n;
+    lineEnds.array[e + 2] = x0 + (x1 - x0) * (i + 1) / n;
+    lineEnds.array[e + 3] = y0 + (y1 - y0) * (i + 1) / n;
+    lineLooks.array[at * 2] = art.tool;
+    lineLooks.array[at * 2 + 1] = LINE[art.thick ? 1 : 0];
+    art.log[art.logged++] = at;
+  }
+  touchLines(first, art.count);
+}
+/** Hides every short line that the eraser passed over. */
+function eraseLine(x0, y0, x1, y1) {
+  const reach = RUB[art.thick ? 1 : 0], dx = x1 - x0, dy = y1 - y0, long = dx * dx + dy * dy, ends = lineEnds.array;
+  for (let i = 0; i < art.count; i++) {
+    if (lineLooks.array[i * 2 + 1] <= 0) continue;
+    const x = (ends[i * 4] + ends[i * 4 + 2]) / 2 - x0, y = (ends[i * 4 + 1] + ends[i * 4 + 3]) / 2 - y0;
+    const t = long ? Math.min(1, Math.max(0, (x * dx + y * dy) / long)) : 0;
+    if (Math.hypot(x - dx * t, y - dy * t) < reach) hideLine(i);
+  }
+}
+const mark = (x0, y0, x1, y1) => (art.tool === ERASER ? eraseLine : addLine)(x0, y0, x1, y1);
+const clampX = (x) => THREE.MathUtils.clamp(x, 0.006 - WALL_W / 2, WALL_W / 2 - 0.006), clampY = (y) => THREE.MathUtils.clamp(y, 0.006 - WALL_H / 2, WALL_H / 2 - 0.006);
+
+function penDown(pen) {
+  if (!art.down) {
+    if (art.count > MAX_LINES * 0.95) packLines();
+    if (art.count > MAX_LINES * 0.95) say('The whiteboard is full', ['The whiteboard is full', 'Erase something first']);
+    beginAction();
+  }
+  art.down++;
+  pen.down = true;
+  pen.age = 0;
+  pen.deep = pen.at.z;
+  pen.x = pen.lastX = clampX(pen.at.x);
+  pen.y = pen.lastY = clampY(pen.at.y);
+  mark(pen.x, pen.y, pen.x, pen.y);
+}
+function penUp(pen) {
+  if (!pen.down) return;
+  pen.down = false;
+  pen.edge = pen.at.z;
+  if (--art.down === 0) endAction();
+}
+function liftPens() { for (const pen of pens) { penUp(pen); pen.armed = false; } }
+/** A fingertip at the whiteboard: it paints from touching the surface until it comes out or pulls back. */
+function movePen(h, pen, dt) {
+  const p = wall.worldToLocal(pen.at.copy(h.tip)), was = pen.prevZ;
+  pen.prevZ = p.z;
+  const over = Math.abs(p.x) < WALL_W / 2 && Math.abs(p.y) < WALL_H / 2;
+  h.onWall = p.z < 0.06 && p.z > -PEN_THROUGH && Math.abs(p.x) < WALL_W / 2 + 0.02 && p.y < WALL_H / 2 + 0.02 && p.y > -WALL_H / 2 - WALL_BAR - 0.03;
+  if (h.pinching || unlocked || p.z < -PEN_THROUGH) {
+    // A hand that only passed through the board leaves no mark.
+    const passed = pen.down && art.down === 1 && p.z < -PEN_THROUGH && pen.age < 0.3;
+    const actions = art.undos;
+    penUp(pen);
+    if (passed && art.undos === actions) undoPaint();
+    pen.armed = false;
+    return;
+  }
+  if (p.z > PEN_UP) pen.armed = true;
+  if (!pen.down) {
+    pen.edge = Math.max(pen.edge, p.z);
+    if (!over) { pen.edge = p.z; if (p.z < PEN_DOWN) pen.armed = false; return; }
+    // Coming from the front, or pushing again without having come all the way out. A closed fist doesn't paint.
+    const again = !pen.armed && pen.edge > -1 && was > -1 && p.z < pen.edge - PEN_AGAIN && p.z < PEN_DOWN && was < PEN_DOWN && pen.inside;
+    if (((pen.armed && p.z <= PEN_DOWN) || again) && h.index > 1.35) { pen.armed = false; pen.inside = true; penDown(pen); }
+    return;
+  }
+  pen.age += dt;
+  // How deep it is may drift while writing: only a clear pull back lifts it.
+  pen.deep = Math.min(p.z, pen.deep + 0.04 * dt);
+  if (p.z > PEN_UP || p.z > pen.deep + PEN_LIFT || !over) {
+    penUp(pen);
+    pen.inside = over && p.z <= PEN_UP;
+    pen.edge = p.z;
+    return;
+  }
+  const away = Math.hypot(p.x - pen.x, p.y - pen.y);
+  if (away > 0.2) { pen.x = pen.lastX = p.x; pen.y = pen.lastY = p.y; return; }      // tracking jumped
+  // Slow movements are smoothed more, because that is when a trembling line shows.
+  const k = dt > 0 ? 1 - Math.exp(-(14 + 900 * away) * dt) : 0;
+  pen.x += (clampX(p.x) - pen.x) * k;
+  pen.y += (clampY(p.y) - pen.y) * k;
+  if (Math.hypot(pen.x - pen.lastX, pen.y - pen.lastY) < 0.002) return;
+  mark(pen.lastX, pen.lastY, pen.x, pen.y);
+  pen.lastX = pen.x;
+  pen.lastY = pen.y;
+}
+function showPen(h, pen) {
+  const p = pen.at, erasing = art.tool === ERASER, near = p.z < 0.1 && p.z > -PEN_THROUGH;
+  pen.dot.visible = h.tracked && !h.pinching && !unlocked && near && Math.abs(p.x) < WALL_W / 2 && Math.abs(p.y) < WALL_H / 2;
+  if (!pen.dot.visible) return;
+  const size = erasing ? RUB[art.thick ? 1 : 0] : LINE[art.thick ? 1 : 0] / 2 + 0.004;
+  pen.dot.scale.setScalar(size + (pen.down ? 0 : Math.max(0, p.z) * 0.2));
+  pen.dot.position.x = pen.down ? pen.x : p.x;
+  pen.dot.position.y = pen.down ? pen.y : p.y;
+  pen.dot.material.color.setHex(erasing ? 0x6b6c74 : INKS[art.tool]);
+  pen.dot.material.opacity = pen.down ? 1 : 0.65;
+}
+
+/* The drawing is kept in this browser: ten bytes a line, in twentieths of a millimetre. */
+function saveDrawing() {
+  clearTimeout(art.timer);
+  art.timer = 0;
+  const kept = new Int16Array(art.count * 5), ends = lineEnds.array, looks = lineLooks.array;
+  let n = 0;
+  for (let i = 0; i < art.count; i++) {
+    if (looks[i * 2 + 1] <= 0) continue;
+    for (let k = 0; k < 4; k++) kept[n++] = Math.round(ends[i * 4 + k] * 20000);
+    kept[n++] = looks[i * 2] * 2 + (looks[i * 2 + 1] > LINE[0] * 1.5 ? 1 : 0);
+  }
+  const bytes = new Uint8Array(kept.buffer, 0, n * 2);
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  try { localStorage.setItem(DRAWING, btoa(text)); }
+  catch (err) { console.warn('Could not save the drawing:', err); say('Could not save the drawing', ['Could not save the drawing', 'It will be lost when you leave']); }
+}
+function loadDrawing() {
+  const text = atob(localStorage.getItem(DRAWING) ?? ''), kept = new Int16Array(Uint8Array.from(text, (c) => c.charCodeAt(0)).buffer);
+  const n = Math.min(MAX_LINES, Math.floor(kept.length / 5));
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 4; k++) lineEnds.array[i * 4 + k] = kept[i * 5 + k] / 20000;
+    const look = kept[i * 5 + 4];
+    lineLooks.array[i * 2] = THREE.MathUtils.clamp(look >> 1, 0, INKS.length - 1);
+    lineLooks.array[i * 2 + 1] = LINE[look & 1];
+  }
+  art.count = n;
+  touchLines(0, n);
+}
+addEventListener('pagehide', () => { if (art.timer) saveDrawing(); });
+
+/** Stands the whiteboard to the left of someone at x, eye height y and z who looks towards `yaw`. */
+function placeWall(x, y, z, yaw) {
+  wall.rotation.y = yaw + WALL_SIDE;
+  wall.position.set(x - Math.sin(wall.rotation.y) * WALL_AWAY, y - 0.12, z - Math.cos(wall.rotation.y) * WALL_AWAY);
+  liftPens();
+}
+function setWall(on) {
+  if (wall.visible === on) return;
+  wall.visible = on;
+  liftPens();
+  try { localStorage.setItem(WALL_ON, on ? '1' : ''); } catch { /* private mode */ }
+  if (!on) { for (const h of hands) h.onWall = false; describe(); return; }
+  if (renderer.xr.isPresenting && !art.placed) {
+    _v.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    placeWall(camera.position.x, camera.position.y, camera.position.z, Math.atan2(-_v.x, -_v.z));
+  }
+  say('Whiteboard on. Paint with a fingertip', ['Whiteboard', art.placed ? 'Paint with a fingertip' : 'On your left. Paint with a fingertip']);
+}
+placeWall(0, 1.5, 0, 0);
+try {
+  wall.visible = localStorage.getItem(WALL_ON) === '1';
+  loadDrawing();
+} catch (err) { console.warn('Could not open the drawing:', err); }
 
 /* ------------------------------------------------- import + explode index */
 const draco = new DRACOLoader().setDecoderPath(CDN + 'libs/draco/gltf/');
@@ -1503,7 +1808,7 @@ function makeHand(index) {
     pos: new THREE.Vector3(), quat: new THREE.Quaternion(), tip: new THREE.Vector3(),
     local: new THREE.Vector3(), prevZ: -1, armed: false, sliding: false, onPanel: false,
     grabOffset: new THREE.Vector3(), grabQuat: new THREE.Quaternion(),
-    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, pinched: 0, blocked: false, palm: new THREE.Vector3(),
+    gap: 1, grip: 0, ruler: null, end: -1, over: null, overEnd: -1, held: [new THREE.Vector3(), new THREE.Vector3()], curl: 9, index: 9, low: 9, onWall: false, wallZ: -1, wallArmed: false, pen: pens[index], pinched: 0, blocked: false, palm: new THREE.Vector3(),
     mark: new THREE.Mesh(new THREE.RingGeometry(0.058, 0.063, 48), new THREE.MeshBasicMaterial({ color: 0x5fe3ff, side: THREE.DoubleSide, toneMapped: false })),
     cursor: new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), basic(0x9beeff)),
   };
@@ -1527,6 +1832,7 @@ const fists = {
 };
 const two = { active: false, distance: 0, scale: 1, mid: new THREE.Vector3(), pos: new THREE.Vector3() };
 const turning = { active: false, angle: 0, mid: new THREE.Vector3() };      // both hands on the board
+const wallTurn = { active: false, angle: 0, mid: new THREE.Vector3() };     // both hands on the whiteboard
 const throwing = new THREE.Vector3(), lastPos = new THREE.Vector3();
 
 const LIFT_REACH = 0.06;         // how near a bar a pinch takes it (m)
@@ -1563,7 +1869,8 @@ function updateBody(dt) {
 }
 
 function dropAll() {
-  two.active = turning.active = fists.active = fists.wait = false;
+  liftPens();
+  two.active = turning.active = wallTurn.active = fists.active = fists.wait = false;
   fists.time = fists.lost = fists.flash = 0;
   hands[0].blocked = hands[1].blocked = false;
   hands[0].ruler = hands[1].ruler = hands[0].over = hands[1].over = null;
@@ -1837,7 +2144,7 @@ setInterval(() => rulers.forEach((one, i) => {
 
 function readHand(h, dt) {
   let gap = 0;
-  h.tracked = false;
+  h.tracked = h.onWall = false;
   h.curl = h.index = 9;
   if (h.connected && h.isHand) {
     const j = h.joints.joints, thumb = j['thumb-tip'], index = j['index-finger-tip'], wrist = j.wrist;
@@ -1863,20 +2170,23 @@ function readHand(h, dt) {
     h.lost += dt;
     h.armed = h.sliding = h.onPanel = false;
     h.prevZ = -1;
-    if (h.lost > (two.active ? TWO_HAND_GRACE : TRACKING_GRACE)) h.pinching = false;
+    if (h.lost > (two.active ? TWO_HAND_GRACE : TRACKING_GRACE)) { h.pinching = false; penUp(h.pen); h.pen.armed = h.wallArmed = false; }
     return;
   }
   h.lost = 0;
   h.gap = gap;
-  if (fists.active || h.blocked) { h.armed = h.sliding = h.onPanel = false; h.prevZ = -1; }     // the fingers are busy
-  else poke(h);
+  if (fists.active || h.blocked) { h.armed = h.sliding = h.onPanel = false; h.prevZ = -1; penUp(h.pen); }     // the fingers are busy
+  else {
+    poke(h);
+    if (wall.visible) { movePen(h, h.pen, dt); pokeWall(h); }
+  }
   // Hysteresis: inside the PINCH_ON..PINCH_OFF band the previous state is kept.
   if (h.pinching) {
     // A two-hand gesture also rides out a brief flicker.
     h.open = gap < PINCH_OFF ? 0 : h.open + dt;
     h.pinching = h.open === 0 || (two.active && h.open < TWO_HAND_RELEASE);
   }
-  else { h.pinching = gap < PINCH_ON && (!h.onPanel || unlocked); h.open = 0; }
+  else { h.pinching = gap < PINCH_ON && ((!h.onPanel && !h.onWall) || unlocked); h.open = 0; }
 }
 
 function poke(h) {
@@ -1909,6 +2219,24 @@ function poke(h) {
   h.prevZ = p.z;
 }
 
+/** The buttons under the whiteboard. */
+function pokeWall(h) {
+  const p = h.pen.at, was = h.wallZ;
+  h.wallZ = p.z;
+  if (h.pinching || Math.abs(p.y - wallY) > WALL_BAR || Math.abs(p.x) > WALL_W / 2) { h.wallArmed = false; return; }
+  if (p.z > REARM_Z) h.wallArmed = true;
+  const pressed = h.wallArmed && was > PRESS_Z && p.z <= PRESS_Z;
+  if (pressed) h.wallArmed = false;
+  if (p.z > 0.05 || p.z < -0.05) return;
+  for (let i = 0; i < buttons.length; i++) {
+    const b = buttons[i];
+    if (!hits(b, p, wall)) continue;
+    b.hover = true;
+    if (pressed) { b.flash = 1; b.action(); }
+    break;
+  }
+}
+
 function nearModel(h, margin = GRAB_MARGIN) {
   if (!current) return false;
   const r = THREE.MathUtils.lerp(MODEL_RADIUS, current.explodedRadius, explodeNow) * holder.scale.x;
@@ -1937,6 +2265,7 @@ function updateGestures(dt) {
   if (!hadB && b.pinching && b.tracked && !two.active && !(ruler.on && b.over) && nearLift(b)) startLift(b);
   updateLift(a);
   updateLift(b);
+  if (unlocked && wall.visible) updateWall(a, b, !hadA, !hadB, dt);
 
   if (ruler.on) {
     a.grabbing = b.grabbing = two.active = false;
@@ -2033,7 +2362,50 @@ function updateLayout(a, b, startA, startB, dt) {
   turning.mid.add(_mid);
 }
 /** Turns a point by _q about the hands and moves it along with them by _mid. */
-function swing(point) { point.sub(turning.mid).applyQuaternion(_q).add(turning.mid).add(_mid); }
+function swing(point, mid = turning.mid) { point.sub(mid).applyQuaternion(_q).add(mid).add(_mid); }
+
+function takeWall(h) {
+  if (h.drag || h.onPanel) return;
+  wall.worldToLocal(_v.copy(h.pos));
+  if (Math.abs(_v.z) > 0.08 || Math.abs(_v.x) > WALL_W / 2 + 0.05 || _v.y > WALL_H / 2 + 0.05 || _v.y < -WALL_H / 2 - WALL_BAR - 0.05) return;
+  h.drag = wall;
+  h.dragAt.copy(wall.position).sub(h.pos);
+}
+/** The whiteboard moves with one hand, and turns with two, on its own. It always stays upright. */
+function updateWall(a, b, startA, startB, dt) {
+  if (startA && a.pinching && a.tracked) takeWall(a);
+  if (startB && b.pinching && b.tracked) takeWall(b);
+  const ease = 1 - Math.exp(-18 * dt);
+  if (a.drag === wall && b.drag === wall && a.pinching && b.pinching) {
+    if (!a.tracked || !b.tracked || a.open || b.open) return;
+    _mid.addVectors(a.pos, b.pos).multiplyScalar(0.5);
+    const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, angle = Math.atan2(-dz, dx);
+    if (!wallTurn.active) { wallTurn.active = true; wallTurn.angle = angle; wallTurn.mid.copy(_mid); return; }
+    let turn = Math.hypot(dx, dz) < 0.08 ? 0 : angle - wallTurn.angle;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn)) * ease;
+    wallTurn.angle += turn;
+    _q.setFromAxisAngle(desk.up, turn);
+    _mid.sub(wallTurn.mid).multiplyScalar(ease);
+    swing(wall.position, wallTurn.mid);
+    wall.rotation.y += turn;
+    wallTurn.mid.add(_mid);
+    art.placed = true;
+    return;
+  }
+  if (wallTurn.active) {      // the hand that is still pinching goes on from here
+    wallTurn.active = false;
+    a.dragAt.copy(wall.position).sub(a.pos);
+    b.dragAt.copy(wall.position).sub(b.pos);
+  }
+  for (let i = 0; i < 2; i++) {
+    const h = hands[i];
+    if (h.drag !== wall) continue;
+    if (!h.pinching) { h.drag = null; continue; }
+    if (!h.tracked) continue;
+    wall.position.add(_v.copy(h.pos).add(h.dragAt).sub(wall.position).multiplyScalar(ease));
+    art.placed = true;
+  }
+}
 
 function updateDrag(h, mayStart, dt) {
   if (!h.pinching) { h.drag = null; return; }
@@ -2082,71 +2454,104 @@ function updateGrab(h, mayStart) {
 /* --------------------------------------------------------------- placement */
 let placePending = false, hasFloor = true;
 
-/* Poking Lock fixes the desk to that place in the room with an anchor, which the headset still knows in later sessions.
-   Only one is kept. Without it, or in another room, the desk starts in front of the user. */
-const FIXED = 'hologram-desk-anchor', FIXED_WAIT = 10, FIXED_FAR = 3;      // (s) to find it again, (m) from the user
-const fixed = { anchor: null, save: false, wait: 0, turn: 0 };
-const fixedId = (id) => {
-  try { return id === undefined ? localStorage.getItem(FIXED) : id ? localStorage.setItem(FIXED, id) : localStorage.removeItem(FIXED); } catch { return null; }
+/* Poking Lock fixes the desk and the whiteboard to their places in the room. Each has an anchor, which the headset still
+   knows in later sessions. Without it, or in another room, they start next to the user. */
+const FIXED_WAIT = 10, FIXED_FAR = 3;      // (s) to find it again, (m) from the user
+function fixedPlace(key, object, arrive) {
+  const place = { object, anchor: null, wait: 0, turn: 0, forget, make, keep, restore, find };
+  const known = (id) => {
+    try { return id === undefined ? localStorage.getItem(key) : id ? localStorage.setItem(key, id) : localStorage.removeItem(key); } catch { return null; }
+  };
+  const drop = (session, id) => { if (id) session?.deletePersistentAnchor?.(id).catch(() => {}); };
+  function forget() {
+    drop(renderer.xr.getSession(), known());
+    known('');
+    place.anchor = null;
+    place.wait = 0;
+    place.turn++;
+  }
+  /** Starts an anchor where the object is. It has to be called within a frame. */
+  function make(frame) {
+    place.wait = 0;
+    const turn = ++place.turn, session = frame.session;
+    let made;
+    try { made = Promise.resolve(frame.createAnchor(new XRRigidTransform(object.position, object.quaternion), renderer.xr.getReferenceSpace())); }
+    catch (err) { made = Promise.reject(err); }
+    made.catch(() => {});      // keep() reports it
+    return { made, turn, session };
+  }
+  /** Asks the headset to remember that anchor. True or false, or null if the object was moved again meanwhile. */
+  async function keep({ made, turn, session }) {
+    try {
+      const anchor = await made, id = await anchor.requestPersistentHandle();
+      if (turn !== place.turn) { drop(session, id); return null; }
+      const old = known();
+      known(id);
+      place.anchor = anchor;
+      if (old !== id) drop(session, old);
+      return true;
+    } catch (err) {
+      if (turn !== place.turn) return null;
+      console.warn('Could not fix this to the room:', err);
+      return false;
+    }
+  }
+  function restore(session) {
+    const id = known(), turn = ++place.turn;
+    place.anchor = null;
+    place.wait = FIXED_WAIT;
+    if (!id || !session.restorePersistentAnchor) return;
+    session.restorePersistentAnchor(id).then(
+      (anchor) => { if (turn === place.turn) place.anchor = anchor; },
+      (err) => console.warn('A fixed place was not found:', err),
+    );
+  }
+  /** Moves the object to its fixed place, once the headset has recognised it. */
+  function find(frame) {
+    if (!place.anchor || !frame.trackedAnchors?.has(place.anchor)) return;
+    const pose = frame.getPose(place.anchor.anchorSpace, renderer.xr.getReferenceSpace());
+    const viewer = pose && frame.getViewerPose(renderer.xr.getReferenceSpace());
+    if (!viewer) return;
+    place.wait = 0;
+    const { position: p, orientation: o } = pose.transform, at = viewer.transform.position;
+    if (Math.hypot(p.x - at.x, p.z - at.z) > FIXED_FAR) return;
+    _v.set(0, 0, 1).applyQuaternion(_q.set(o.x, o.y, o.z, o.w));
+    object.rotation.y = Math.atan2(_v.x, _v.z);
+    object.position.set(p.x, p.y, p.z);
+    arrive();
+  }
+  return place;
+}
+const fixed = {
+  save: false,
+  desk: fixedPlace('hologram-desk-anchor', desk, () => {
+    dropAll();
+    placeLifts(true);
+    goHome();
+    holder.position.copy(targetPos);
+    holder.quaternion.copy(targetQuat);
+  }),
+  wall: fixedPlace('hologram-desk-whiteboard-anchor', wall, () => { liftPens(); art.placed = true; }),
 };
-const dropAnchor = (session, id) => { if (id) session?.deletePersistentAnchor?.(id).catch(() => {}); };
 function forgetFixed() {
-  dropAnchor(renderer.xr.getSession(), fixedId());
-  fixedId('');
-  fixed.anchor = null;
   fixed.save = false;
-  fixed.wait = 0;
-  fixed.turn++;
+  fixed.desk.forget();
+  fixed.wall.forget();
+  art.placed = false;
 }
 async function saveFixed(frame) {
-  const session = frame.session, turn = ++fixed.turn;
   fixed.save = false;
-  fixed.wait = 0;
-  let text;
-  try {
-    const anchor = await frame.createAnchor(new XRRigidTransform(desk.position, desk.quaternion), renderer.xr.getReferenceSpace());
-    const id = await anchor.requestPersistentHandle();
-    if (turn !== fixed.turn) { dropAnchor(session, id); return; }      // it was moved again meanwhile
-    const old = fixedId();
-    fixedId(id);
-    fixed.anchor = anchor;
-    if (old !== id) dropAnchor(session, old);
-    text = ['Board fixed here', 'It will be in this place next time'];
-  } catch (err) {
-    if (turn !== fixed.turn) return;
-    console.warn('Could not fix the board to the room:', err);
-    text = ['Could not fix the board', 'Next time it starts in front of you'];
+  const both = wall.visible, made = fixed.desk.make(frame), madeWall = both ? fixed.wall.make(frame) : null;
+  if (both) art.placed = true;
+  const kept = await fixed.desk.keep(made), keptWall = both ? await fixed.wall.keep(madeWall) : kept;      // one after the other
+  if (kept === null || keptWall === null || unlocked || !renderer.xr.isPresenting) return;
+  let text = both ? ['Both boards fixed here', 'They will be here next time'] : ['Board fixed here', 'It will be in this place next time'];
+  if (!kept || !keptWall) {
+    const what = !both ? 'the board' : kept ? 'the whiteboard' : keptWall ? 'the desk' : 'the boards';
+    text = [`Could not fix ${what}`, 'Next time it starts next to you'];
   }
-  if (unlocked || !renderer.xr.isPresenting) return;
   say(text[0], text);
   setTimeout(describe, 3000);
-}
-function restoreFixed(session) {
-  const id = fixedId(), turn = ++fixed.turn;
-  fixed.anchor = null;
-  if (!id || !session.restorePersistentAnchor) return;
-  session.restorePersistentAnchor(id).then(
-    (anchor) => { if (turn === fixed.turn) fixed.anchor = anchor; },
-    (err) => console.warn('The place of the board was not found:', err),
-  );
-}
-/** Moves the desk to its fixed place, once the headset has recognised it. */
-function placeFixed(frame) {
-  if (!fixed.anchor || !frame.trackedAnchors?.has(fixed.anchor)) return;
-  const pose = frame.getPose(fixed.anchor.anchorSpace, renderer.xr.getReferenceSpace());
-  const viewer = pose && frame.getViewerPose(renderer.xr.getReferenceSpace());
-  if (!viewer) return;
-  fixed.wait = 0;
-  const { position: p, orientation: o } = pose.transform, at = viewer.transform.position;
-  if (Math.hypot(p.x - at.x, p.z - at.z) > FIXED_FAR) return;
-  _v.set(0, 0, 1).applyQuaternion(_q.set(o.x, o.y, o.z, o.w));
-  desk.rotation.y = Math.atan2(_v.x, _v.z);
-  desk.position.set(p.x, p.y, p.z);
-  dropAll();
-  placeLifts(true);
-  goHome();
-  holder.position.copy(targetPos);
-  holder.quaternion.copy(targetQuat);
 }
 try {
   const turned = JSON.parse(localStorage.getItem(TURN));
@@ -2172,6 +2577,8 @@ function placeDesk(frame) {
   // Without a floor origin, or on a low seat, stay just below eye level.
   desk.position.y = hasFloor ? Math.min(DESK_HEIGHT, p.y - 0.15) : p.y - 0.4;
   desk.updateMatrixWorld(true);
+  art.placed = false;
+  placeWall(p.x, p.y, p.z, desk.rotation.y);
   dropAll();
   placeLifts(true);
   goHome();
@@ -2194,8 +2601,9 @@ renderer.setAnimationLoop((now, frame) => {
   if (frame) {
     if (placePending) placeDesk(frame);
     if (fixed.save) saveFixed(frame);
-    if (unlocked) fixed.wait = 0;                 // the user is placing it now
-    else if (fixed.wait > 0) { fixed.wait -= dt; placeFixed(frame); }
+    if (unlocked) fixed.desk.wait = fixed.wall.wait = 0;      // the user is placing them now
+    if (fixed.desk.wait > 0) { fixed.desk.wait -= dt; fixed.desk.find(frame); }
+    if (fixed.wall.wait > 0) { fixed.wall.wait -= dt; fixed.wall.find(frame); }
     updateGestures(dt);
   } else {
     if (placePending) { placePending = false; goHome(); }
@@ -2250,6 +2658,11 @@ renderer.setAnimationLoop((now, frame) => {
   fill.position.x = (explodeNow - 1) * TRACK_HALF;
 
   for (let i = 0; i < rulers.length; i++) showRuler(rulers[i]);
+  if (wall.visible) {
+    uploadLines();
+    wallFrame.material.color.setHex(!unlocked ? 0x9a9ba3 : hands[0].drag === wall || hands[1].drag === wall ? 0x5fe3ff : 0xffffff);
+    for (let i = 0; i < 2; i++) showPen(hands[i], pens[i]);
+  }
 
   renderer.render(scene, camera);
 });
@@ -2290,9 +2703,9 @@ async function enterXR() {
     session.addEventListener('end', leaveXR);
     await renderer.xr.setSession(session);
     // Holding the Meta button recentres the world: bring the desk along, or keep it at its fixed place.
-    renderer.xr.getReferenceSpace().addEventListener('reset', () => { placePending = true; fixed.wait = FIXED_WAIT; });
-    restoreFixed(session);
-    fixed.wait = FIXED_WAIT;
+    renderer.xr.getReferenceSpace().addEventListener('reset', () => { placePending = true; fixed.desk.wait = fixed.wall.wait = FIXED_WAIT; });
+    fixed.desk.restore(session);
+    fixed.wall.restore(session);
     orbit.enabled = false;
     placePending = true;
   } catch (err) {
@@ -2305,9 +2718,9 @@ async function enterXR() {
 }
 
 function leaveXR() {
-  fixed.anchor = null;
   fixed.save = false;
-  fixed.turn++;
+  for (const place of [fixed.desk, fixed.wall]) { place.anchor = null; place.turn++; }
+  if (art.timer) saveDrawing();
   setUnlocked(false);
   setRuler(false);
   if (talk.state === 'listening') talk.stop();
@@ -2316,6 +2729,8 @@ function leaveXR() {
     scene.background = PREVIEW_BG;
     desk.position.set(0, DESK_HEIGHT, -DESK_DISTANCE);
     desk.rotation.y = 0;
+    art.placed = false;
+    placeWall(0, 1.5, 0, 0);
     dropAll();
     goHome();
     for (const h of hands) { h.pinching = h.trigger = false; h.cursor.visible = false; }
@@ -2478,7 +2893,7 @@ addEventListener('pointerup', () => { if (dragTrack) { dragTrack = false; orbit.
 
 /* Console access for debugging on PC or over chrome://inspect. */
 window.holoDesk = {
-  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, turning, fixed, ruler, rulers,
+  renderer, scene, camera, desk, panel, board, lifts, body, holder, hands, buttons, two, fists, turning, fixed, wall, art, pens, lineEnds, lineLooks, ruler, rulers,
   get models() { return models; }, get current() { return current; },
   get explode() { return explodeNow; }, setExplode, reload: loadAll, talk, describeDesk,
 };

@@ -51,13 +51,14 @@ With Claude Code, open this folder and say "sync my models" to import your Claud
 | Close both fists around the model | Move them apart to explode, together to assemble. A sign shows how far. Open your hands to leave it there. Not while **Ruler** is on |
 | Poke **Gravity** | Off: the model floats where you let go of it. On: it falls onto the board |
 | Poke **Ruler** | Poke **New**, or pinch with both hands away from other rulers, to add one, up to 10. Pinch near an end to move that end, or near the middle to move it all: white dots show what you will take. A second hand takes the other end. Slide along the numbers on the panel to choose one, and poke **Delete** to remove it. Rulers stay until you reload the page. Imported models also show their real size |
+| Poke **Whiteboard** | Shows a whiteboard, on your left the first time. Paint by touching it with a fingertip, and pull the finger back to stop. Below it are four colours, **Thick**, **Eraser**, **Undo** and **Clear**, which **Undo** also takes back. The drawing is saved in this browser |
 | Poke the panel | Explode slider and buttons. **Models** opens the list, **Next** skips to the next one |
 | Poke **Undo** | Take back Claude's last change |
 | Poke **Talk** | Speak to Claude; poke again to send, stop or interrupt |
 
-Poke **Unlock** to arrange things: pinch the panel to move it, or the board to move the whole desk. Pinch the board with both hands, far apart, to turn it as well. Then poke **Lock**.
-That fixes the board to its place in your room, so it is there again next time. If the headset doesn't recognise the place within ten seconds, or it is more than three metres away, the board starts in front of you.
-The place of the panel is remembered too. A model that falls off the board comes back. **Reset layout** forgets the fixed place and brings everything back in front of you. So does holding the Meta button when no place is fixed. Touch controllers also work: the trigger is the pinch.
+Poke **Unlock** to arrange things: pinch the panel to move it, or the board to move the whole desk. Pinch the board with both hands, far apart, to turn it as well. The whiteboard moves and turns the same way, on its own. Then poke **Lock**.
+That fixes both to their places in your room, so they are there again next time. If the headset doesn't recognise a place within ten seconds, or it is more than three metres away, that board starts next to you.
+The place of the panel is remembered too. A model that falls off the board comes back. **Reset layout** forgets the fixed places and brings everything back in front of you. So does holding the Meta button when no place is fixed. Touch controllers also work: the trigger is the pinch.
 
 ## Talk to Claude
 
